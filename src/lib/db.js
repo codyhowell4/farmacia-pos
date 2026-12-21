@@ -2738,9 +2738,11 @@ export const createInventoryBatch = async (batch) => {
 };
 
 export const updateInventoryBatch = async (id, updates) => {
+  // inventory_batches has created_at/received_date, but no updated_at column.
+  // Sending one makes PostgREST reject the entire correction.
   const { data, error } = await supabase
     .from('inventory_batches')
-    .update({ ...updates, updated_at: new Date().toISOString() })
+    .update(updates)
     .eq('id', id)
     .select().single();
   if (error) throw error;

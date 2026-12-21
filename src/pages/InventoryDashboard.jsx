@@ -14,7 +14,7 @@ import { useNavigate } from 'react-router-dom';
 import { useToast } from '@/components/ui/use-toast';
 import { logAudit, AUDIT_ACTIONS } from '@/lib/auditLog';
 import { formatMXN } from '@/lib/currency';
-import { getInventoryWithSupplier, getInventoryItemByBarcode, upsertInventoryItem, deleteInventoryItem, deleteAllInventory, createStockAdjustment, getInventoryMovements, getSuppliers, bulkInsertInventory, getAllInventoryBatches, restockInventoryItem, isServiceItem, getProductLinks, getAllProductLinks, addProductLink, removeProductLink, buildLinkedStockMap, uploadInventoryImage } from '@/lib/db';
+import { getInventoryWithSupplier, getInventoryItemByBarcode, upsertInventoryItem, deleteInventoryItem, deleteAllInventory, createStockAdjustment, getInventoryMovements, getSuppliers, bulkInsertInventory, getAllInventoryBatches, restockInventoryItem, updateInventoryBatch, isServiceItem, getProductLinks, getAllProductLinks, addProductLink, removeProductLink, buildLinkedStockMap, uploadInventoryImage } from '@/lib/db';
 import { isAntibioticName } from '@/lib/antibiotics';
 import { fmtDate, daysUntil, expiryLabel } from '@/lib/dateFormat';
 
@@ -104,6 +104,9 @@ const InventoryDashboard = () => {
     }
     return map;
   });
+  const editingBatches = editingItem ? batchesByItem[editingItem.id] || [] : [];
+  const [batchDateDrafts, setBatchDateDrafts] = useState({});
+  const [savingBatchId, setSavingBatchId] = useState(null);
 
   // Productos vinculados: edit-modal list + org-wide links for the
   // low-stock banner's "cubierto por vinculados" annotation
@@ -213,6 +216,7 @@ const InventoryDashboard = () => {
       if (!ok) return;
     }
     const threshold = parseInt(formData.lowStockThreshold) || LOW_STOCK_THRESHOLD;
+    let productSaved = false;
     try {
       // Photo first: a failed upload aborts the save so the form data survives
       let imageUrl = formData.imageUrl || null;
@@ -242,10 +246,20 @@ const InventoryDashboard = () => {
         image_url: imageUrl,
       };
       await upsertInventoryItem(item);
+      productSaved = true;
+      // A single registered lot controls the date shown in the inventory list.
+      // Keep it in sync with the normal edit field so staff don't need SQL.
+      const singleBatch = editingBatches.length === 1 ? editingBatches[0] : null;
+      const batchDateChanged = singleBatch && (singleBatch.expiration_date || '') !== (item.expiration_date || '');
+      if (batchDateChanged) {
+        await updateInventoryBatch(singleBatch.id, { expiration_date: item.expiration_date });
+      }
       logAudit({
         action: editingItem ? AUDIT_ACTIONS.INVENTORY_EDIT : AUDIT_ACTIONS.INVENTORY_ADD,
         user,
-        details: editingItem ? `Editado: ${formData.name}` : `Agregado: ${formData.name} | Cantidad: ${formData.quantity} | Rx: ${formData.requiresPrescription ? 'sí' : 'no'}`,
+        details: editingItem
+          ? `Editado: ${formData.name}${batchDateChanged ? ` | Caducidad de lote ${singleBatch.batch_number || 'sin número'}: ${fmtDate(singleBatch.expiration_date)} → ${fmtDate(item.expiration_date)}` : ''}`
+          : `Agregado: ${formData.name} | Cantidad: ${formData.quantity} | Rx: ${formData.requiresPrescription ? 'sí' : 'no'}`,
       });
       toast({ title: editingItem ? 'Medicamento actualizado' : 'Medicamento agregado' });
       setIsDialogOpen(false);
@@ -253,12 +267,21 @@ const InventoryDashboard = () => {
       await waitForDialogUnmount();
       await loadInventory();
     } catch (err) {
-      toast({ title: 'Error', description: err.message, variant: 'destructive' });
+      toast({
+        title: productSaved ? 'Guardado parcial' : 'Error',
+        description: productSaved
+          ? `El medicamento se actualizó, pero no se pudo corregir el lote: ${err.message}`
+          : err.message,
+        variant: 'destructive',
+      });
     }
   };
 
   const startEditingItem = (item) => {
+    const itemBatches = batchesByItem[item.id] || [];
+    const singleBatch = itemBatches.length === 1 ? itemBatches[0] : null;
     setEditingItem(item);
+    setBatchDateDrafts(Object.fromEntries(itemBatches.map(b => [b.id, b.expiration_date || ''])));
     setFormData({
       name: item.name,
       use: item.use,
@@ -269,7 +292,7 @@ const InventoryDashboard = () => {
       pharmacyLocation: item.location_id || '',
       warehouseLocation: item.warehouse_location || '',
       barcode: item.barcode || '',
-      expirationDate: item.expiration_date || '',
+      expirationDate: singleBatch ? singleBatch.expiration_date || '' : item.expiration_date || '',
       requiresPrescription: item.requires_prescription || false,
       controlledGroup: item.controlled_group || '',
       batchNumber: item.batch_number || '',
@@ -287,6 +310,35 @@ const InventoryDashboard = () => {
   const handleEdit = (item) => {
     startEditingItem(item);
     setIsDialogOpen(true);
+  };
+
+  const handleSaveBatchDate = async (batch) => {
+    const nextDate = batchDateDrafts[batch.id] || '';
+    if ((batch.expiration_date || '') === nextDate) return;
+    setSavingBatchId(batch.id);
+    try {
+      await updateInventoryBatch(batch.id, { expiration_date: nextDate || null });
+      setBatchesByItem(prev => {
+        const itemBatches = (prev[batch.inventory_id] || [])
+          .map(b => b.id === batch.id ? { ...b, expiration_date: nextDate || null } : b)
+          .sort((a, b) => (a.expiration_date || '9999-12-31').localeCompare(b.expiration_date || '9999-12-31'));
+        return { ...prev, [batch.inventory_id]: itemBatches };
+      });
+      if (editingBatches.length === 1) {
+        setFormData(prev => ({ ...prev, expirationDate: nextDate }));
+      }
+      logAudit({
+        action: AUDIT_ACTIONS.INVENTORY_EDIT,
+        user,
+        details: `Caducidad de lote corregida: ${editingItem?.name || batch.inventory_id} | Lote ${batch.batch_number || 'sin número'}: ${fmtDate(batch.expiration_date)} → ${fmtDate(nextDate)}`,
+      });
+      toast({ title: 'Caducidad del lote actualizada', description: `${batch.batch_number || 'Lote sin número'}: ${fmtDate(nextDate)}` });
+      await loadInventory();
+    } catch (err) {
+      toast({ title: 'No se pudo actualizar el lote', description: err.message, variant: 'destructive' });
+    } finally {
+      setSavingBatchId(null);
+    }
   };
 
   // Linked products shown in the edit modal: resolve each link's other
@@ -554,6 +606,7 @@ const InventoryDashboard = () => {
     setFormData({ name: '', use: '', cost: '', price: '', quantity: '', lowStockThreshold: LOW_STOCK_THRESHOLD.toString(), pharmacyLocation: '', warehouseLocation: '', barcode: '', expirationDate: '', requiresPrescription: false, controlledGroup: '', batchNumber: '', supplierId: '', department: '', itemType: 'product', notes: '', laboratorio: '', imageUrl: '' });
     setImageFile(null);
     setEditingItem(null);
+    setBatchDateDrafts({});
     setLinkedProducts([]);
     setLinkSearch('');
   };
@@ -779,10 +832,14 @@ const InventoryDashboard = () => {
 
   // Expiration is tracked per batch: the effective date is the earliest
   // expiring batch when batches exist, else the item-level field (legacy/CSV).
+  // Sort here as well as in the query so a just-edited date takes effect
+  // immediately, even before the next background reload finishes.
   const getItemExpiryDate = (item) => {
     const batches = batchesByItem[item.id];
     if (!batches || batches.length === 0) return item.expiration_date;
-    const dated = batches.filter(b => b.expiration_date);
+    const dated = batches
+      .filter(b => b.expiration_date)
+      .sort((a, b) => a.expiration_date.localeCompare(b.expiration_date));
     return dated.length > 0 ? dated[0].expiration_date : item.expiration_date;
   };
 
@@ -1007,7 +1064,16 @@ const InventoryDashboard = () => {
                       <div className="space-y-2"><Label>Precio de venta (MXN)</Label><Input type="number" step="0.01" value={formData.price} onChange={(e) => setFormData({ ...formData, price: e.target.value })} required /></div>
                       <div className="space-y-2"><Label>Cantidad</Label><Input type="number" value={formData.quantity} onChange={(e) => setFormData({ ...formData, quantity: e.target.value })} required /></div>
                       <div className="space-y-2"><Label>Umbral de alerta de stock bajo</Label><Input type="number" value={formData.lowStockThreshold} onChange={(e) => setFormData({ ...formData, lowStockThreshold: e.target.value })} placeholder="10" /></div>
-                      <div className="space-y-2"><Label>Fecha de vencimiento</Label><DateInput value={formData.expirationDate} onChange={(v) => setFormData({ ...formData, expirationDate: v })} /></div>
+                      <div className="space-y-2">
+                        <Label>{editingBatches.length === 1 ? 'Fecha de vencimiento del lote' : 'Fecha de vencimiento'}</Label>
+                        <DateInput value={formData.expirationDate} onChange={(v) => setFormData({ ...formData, expirationDate: v })} />
+                        {editingBatches.length === 1 && (
+                          <p className="text-xs text-slate-500">Al guardar también se actualiza el lote {editingBatches[0].batch_number || 'sin número'}.</p>
+                        )}
+                        {editingBatches.length > 1 && (
+                          <p className="text-xs text-amber-700">Hay varios lotes: corrige la fecha de cada uno en “Lotes registrados”.</p>
+                        )}
+                      </div>
                       <div className="space-y-2"><Label>Número de lote</Label><Input value={formData.batchNumber} onChange={(e) => setFormData({ ...formData, batchNumber: e.target.value })} placeholder="Ej. LOT-2024-001" /></div>
                       <div className="space-y-2"><Label>Código de barras (UPC)</Label>
                         <div className="relative">
@@ -1066,6 +1132,39 @@ const InventoryDashboard = () => {
                           </p>
                         )}
                       </div>
+                      {editingBatches.length > 1 && (
+                        <div className="md:col-span-2 space-y-3 rounded-md border border-slate-200 bg-slate-50 p-3">
+                          <div>
+                            <Label>Lotes registrados</Label>
+                            <p className="text-xs text-slate-500">La lista de inventario muestra la caducidad más próxima. Corrige cada lote por separado; estos cambios se guardan con su propio botón.</p>
+                          </div>
+                          <div className="space-y-2">
+                            {editingBatches.map(batch => (
+                              <div key={batch.id} className="grid grid-cols-1 gap-2 rounded-md bg-white p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+                                <div className="text-sm">
+                                  <p className="font-medium text-slate-800">{batch.batch_number || 'Lote sin número'}</p>
+                                  <p className="text-xs text-slate-500">{batch.quantity} pzs registradas{batch.cost != null ? ` · ${formatMXN(batch.cost)}` : ''}</p>
+                                </div>
+                                <DateInput
+                                  aria-label={`Caducidad del lote ${batch.batch_number || 'sin número'}`}
+                                  value={batchDateDrafts[batch.id] ?? batch.expiration_date ?? ''}
+                                  disabled={savingBatchId === batch.id}
+                                  onChange={(value) => setBatchDateDrafts(prev => ({ ...prev, [batch.id]: value }))}
+                                />
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={savingBatchId === batch.id || (batchDateDrafts[batch.id] ?? batch.expiration_date ?? '') === (batch.expiration_date || '')}
+                                  onClick={() => handleSaveBatchDate(batch)}
+                                >
+                                  {savingBatchId === batch.id ? 'Guardando…' : 'Guardar fecha'}
+                                </Button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       <div className="md:col-span-2 space-y-2">
                         <Label className="flex items-center gap-1.5"><Link2 className="w-4 h-4" />Productos vinculados</Label>
                         <p className="text-xs text-slate-500">
