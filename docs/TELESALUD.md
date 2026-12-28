@@ -37,7 +37,7 @@ videollamada → nota y receta firmada → paquete o carrito → pago → envío
 Oculta en la app del paciente con `PAID_VIDEO_ENABLED = false` (`public/customer-app/js/app.js`); con `true` vuelve. No se borró nada: las citas por video ya agendadas se ven y se abren en Mis citas, y la cita en persona sigue igual.
 
 ## Para revisión del responsable sanitario
-1. Aviso de privacidad v4 (datos de salud, telesalud, proveedores).
+1. Aviso de privacidad v5 (datos de salud, telesalud, proveedores).
 2. Consentimiento de teleconsulta, transcripción y firma electrónica.
 3. Pacientes de 12 a 17 años con tutor presente (apagado).
 4. Antibióticos con receta electrónica en pedidos en línea (apagado).
@@ -45,7 +45,7 @@ Oculta en la app del paciente con `PAID_VIDEO_ENABLED = false` (`public/customer
 6. Productos, textos y precios de los paquetes.
 7. Permiso o aviso de publicidad ante COFEPRIS (LGS 310, RLGSMP 40 y 79).
 8. Registro sanitario y cadena de frío de los péptidos.
-9. Se quitaron las preguntas de alarma antes de la consulta: el médico debe descartar urgencias al iniciar la llamada. El aviso v4 todavía menciona el «cuestionario de síntomas»; quitarlo en la siguiente versión.
+9. Se quitaron las preguntas de alarma antes de la consulta: el médico debe descartar urgencias al iniciar la llamada. El aviso v5 ya no menciona el cuestionario.
 
 ## Pruebas
 `tools/sql-tests/telesalud.sql` trae su propio `begin` / `rollback`; no se los quites: sin ellos deja usuarios, pedidos y ventas falsas en producción.
