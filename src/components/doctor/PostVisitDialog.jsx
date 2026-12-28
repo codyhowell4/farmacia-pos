@@ -110,6 +110,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
   const [previousNote, setPreviousNote] = useState(null);
   const [doctorProfile, setDoctorProfile] = useState(null);
   const [showRx, setShowRx] = useState(false);
+  const guardarTrasHistoria = useRef(false);
   const [medications, setMedications] = useState([emptyMed()]);
   const [rxIndicaciones, setRxIndicaciones] = useState('');
   const [vigenciaDias, setVigenciaDias] = useState('30');
@@ -592,6 +593,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
     // first nota de evolución; the pending note save proceeds on onSaved.
     if (hasCustomer && needsHistoria && !skipHistoriaGate) {
       toast.error('Este paciente aún no tiene historia clínica de primera vez. Captúrela antes de la primera nota de evolución (NOM-004 6.1).');
+      guardarTrasHistoria.current = true;
       setHistoriaOpen(true);
       return;
     }
@@ -693,7 +695,9 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
   // Historia saved from the NOM-004 gate: proceed with the pending note save
   const handleHistoriaSaved = () => {
     setNeedsHistoria(false);
-    handleSave(true);
+    // Only resume the save when the save is what asked for the historia
+    if (guardarTrasHistoria.current) handleSave(true);
+    guardarTrasHistoria.current = false;
   };
 
   return (
@@ -720,7 +724,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
               clínica de primera vez ni notas previas — la NOM-004 (6.1) exige capturarla
               antes de la primera nota de evolución.
             </span>
-            <Button size="sm" variant="outline" className="border-amber-300 text-amber-800" onClick={() => setHistoriaOpen(true)}>
+            <Button size="sm" variant="outline" className="border-amber-300 text-amber-800" onClick={() => { guardarTrasHistoria.current = false; setHistoriaOpen(true); }}>
               Capturar historia
             </Button>
           </div>

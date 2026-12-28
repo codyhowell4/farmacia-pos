@@ -199,6 +199,7 @@ const direccion = async (o: J, b: J) => {
 
 // Prefilled cart from a signed receta (exact inventory name, as the doctor picked it).
 const NO_LINEA = /antibi/i;
+const plano = (x: unknown) => String(x || '').trim().replace(/\s+/g, ' ').toLowerCase();
 const carrito = async (a: Alcance, rxId: string) => {
   const citas = a.consultas.map((c) => c.appointment_id).filter(Boolean);
   const { data: rx } = await db.from('prescriptions').select('*').eq('id', uuid(rxId)).maybeSingle();
@@ -206,7 +207,9 @@ const carrito = async (a: Alcance, rxId: string) => {
   exige(rxValida(rx), 'Esta receta ya venció. Agenda un seguimiento con tu médico.', 409);
   const s = await ajustes(); const items: J[] = []; const fuera: J[] = [];
   for (const m of (rx.medications || []) as J[]) {
-    const { data: inv } = await db.from('inventory').select('id,name,price,quantity,department,controlled_group,expiration_date,item_type').eq('org_id', s.org_id).ilike('name', txt(m.medication).replace(/([%_\\])/g, '\\$1')).order('quantity', { ascending: false }).limit(1).maybeSingle();
+    const { data: cand } = await db.from('inventory').select('id,name,price,quantity,department,controlled_group,expiration_date,item_type').eq('org_id', s.org_id).ilike('name', '%' + txt(m.medication).split(/\s+/)[0].replace(/([%_\\])/g, '\\$1') + '%').order('quantity', { ascending: false }).limit(1000);
+    // Names in inventory carry stray spaces; compare them normalised.
+    const inv = (cand || []).find((x) => plano(x.name) === plano(m.medication));
     const motivo = !inv || inv.item_type === 'service' ? 'No lo tenemos en línea; puedes surtirlo en la farmacia que prefieras.'
       : inv.controlled_group ? 'Solo se surte en persona con tu receta.'
       : NO_LINEA.test(inv.department || '') && !s.antibioticos_en_linea ? 'Los antibióticos se surten en sucursal con tu receta.'

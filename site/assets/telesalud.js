@@ -81,7 +81,7 @@
       if (est === 'espera' || est === 'aceptada') repetir(3000);
       else if (est === 'agendada' && !S.vista) repetir(15000);
       else if (S.vista === 'mensajes') repetir(8000);
-      else if (S.p) repetir(20000);
+      else if (S.vista) repetir(S.recien ? 6000 : 20000);
     }
 
     var esVisita = function (c) { return c && ['lista', 'espera', 'sin_medico', 'agendada', 'aceptada'].indexOf(c.estado) >= 0; };
@@ -203,7 +203,7 @@
       var els = stripe.elements({ clientSecret: r.client_secret, locale: 'es-419', appearance: { theme: 'stripe', variables: { colorPrimary: '#1E2A8A', colorText: '#141B3A', borderRadius: '12px', fontSizeBase: '16px' } } });
       S.pago[p.id] = { si: true, tarjeta: true };
       caja.innerHTML = '<form data-f="tarjeta"><div class="ts-stripe"></div><button class="ts-btn" disabled>Pagar ' + pesos(r.total) + '</button><p class="ts-nota">Pago seguro con Stripe. Tu médico no ve los datos de tu tarjeta.</p></form><button class="ts-texto" data-a="atras">Volver</button>';
-      var pe = els.create('payment', { wallets: { applePay: 'never', googlePay: 'never', link: 'never' } });
+      var pe = els.create('payment', { defaultValues: { billingDetails: { address: { country: 'MX' } } }, wallets: { applePay: 'never', googlePay: 'never', link: 'never' } });
       pe.on('ready', function () { caja.querySelector('.ts-btn').disabled = false; });
       pe.on('loaderror', function () { error('No se pudo abrir el formulario de tarjeta. Intenta de nuevo.'); });
       pe.mount(caja.querySelector('.ts-stripe'));
@@ -224,7 +224,7 @@
       if (S.pantalla === 'portal:' + llave && !forzar) {
         // quiet refresh: never while someone is typing or paying
         if (cuerpo.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT|IFRAME/.test(document.activeElement.tagName)) return;
-        if (Object.keys(S.pago).some(function (k) { return S.pago[k].tarjeta; }) || cuerpo.querySelector('details[open]')) return;
+        if (Object.keys(S.pago).some(function (k) { return S.pago[k].tarjeta; }) || cuerpo.querySelector('details[open], .ts-carrito:not(:empty)')) return;
       }
       try { S.p = await api('portal'); } catch (e) { return error(e.message); }
       if (S.vista !== llave || !vivo) return;

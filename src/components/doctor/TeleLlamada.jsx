@@ -38,10 +38,14 @@ const TeleLlamada = () => {
   }, [consultaId]);
   const paquetes = useCallback(() => tele('dr_paquetes', { consulta: consultaId }).then(setPaq).catch((e) => toast.error(e.message)), [consultaId]);
 
-  useEffect(() => { cargar(); paquetes(); const t = setInterval(cargar, 3000); return () => clearInterval(t); }, [cargar, paquetes]);
+  useEffect(() => { cargar(); const t = setInterval(cargar, 3000); return () => clearInterval(t); }, [cargar]);
   // A newly signed receta can unlock the packages.
   const firmadas = d?.recetas?.length || 0;
-  useEffect(() => { if (firmadas) paquetes(); }, [firmadas, paquetes]);
+  const abierta = d?.consulta?.estado === 'aceptada';
+  useEffect(() => { if (abierta) paquetes(); }, [abierta, firmadas, paquetes]);
+  // Opens once for a visit in progress and stays up while the doctor wraps up.
+  const [conVideo, setConVideo] = useState(false);
+  useEffect(() => { if (abierta) setConVideo(true); }, [abierta]);
 
   const citaId = d?.consulta?.cita;
   const cliente = cita?.customer_id;
@@ -60,6 +64,7 @@ const TeleLlamada = () => {
   // Video (Daily). Never recorded. The transcript starts only with the
   // patient's signed consent and the setting on; only text is kept.
   useEffect(() => {
+    if (!conVideo) return undefined;
     let vivo = true;
     (async () => {
       try {
@@ -81,7 +86,7 @@ const TeleLlamada = () => {
       } catch (e) { if (vivo) setError(e?.message || 'No se pudo abrir la videollamada'); }
     })();
     return () => { vivo = false; llamada.current?.destroy(); llamada.current = null; };
-  }, [consultaId]);
+  }, [consultaId, conVideo]);
 
   const accion = async (nombre, fn) => { setOcupado(nombre); try { await fn(); await cargar(); } catch (e) { toast.error(e.message); } finally { setOcupado(''); } };
   const recomendar = (p) => accion(p.id, async () => { await tele('dr_recomendar', { consulta: consultaId, paquete: p.id }); toast.success('El paciente ya ve tu recomendación'); });
@@ -111,7 +116,8 @@ const TeleLlamada = () => {
       {error && <p className="rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm p-3">{error}</p>}
       <div className={`grid gap-4 ${nota ? '' : 'xl:grid-cols-5'}`}>
         <div className={nota ? 'xl:max-w-[calc(50vw-204px)]' : 'xl:col-span-3'}>
-          <div ref={marco} className="w-full h-[56vh] min-h-[320px] rounded-2xl bg-[#141B5E]" />
+          {conVideo && <div ref={marco} className="w-full h-[56vh] min-h-[320px] rounded-2xl bg-[#141B5E]" />}
+          {c && !conVideo && <p className="rounded-xl border border-slate-200 bg-white p-4 text-slate-700">Esta consulta ya terminó.</p>}
           {transcribe && <p className="text-sm text-slate-600 mt-2">{{ activa: 'Transcripción activa con permiso del paciente.', detenida: 'Transcripción detenida.', error: 'La transcripción no está disponible; la consulta sigue normal.' }[transcribe]} {transcribe === 'activa' && <button type="button" className="underline" onClick={() => llamada.current?.stopTranscription()}>Detener</button>}</p>}
           <div className="flex flex-wrap gap-2 mt-3">
             {activa && <Button className="h-12 bg-[#1E2A8A] hover:bg-[#141B5E]" disabled={!cita} onClick={() => setNota(true)}><FileText className="w-4 h-4 mr-2" /> Nota y receta</Button>}

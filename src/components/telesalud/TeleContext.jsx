@@ -41,9 +41,9 @@ export const TeleProvider = ({ children }) => {
   // Browsers only allow sound after a touch: unlock it on the first one.
   useEffect(() => {
     if (!enLinea) return undefined;
-    const abrir = () => activarSonido().then((ok) => { if (ok) { setMudo(false); window.removeEventListener('pointerdown', abrir); } }).catch(() => {});
-    window.addEventListener('pointerdown', abrir);
-    return () => window.removeEventListener('pointerdown', abrir);
+    const abrir = () => activarSonido().then((ok) => { if (ok) { setMudo(false); window.removeEventListener('click', abrir); } }).catch(() => {});
+    window.addEventListener('click', abrir);
+    return () => window.removeEventListener('click', abrir);
   }, [enLinea]);
 
   const alertas = estado?.alertas || [];
