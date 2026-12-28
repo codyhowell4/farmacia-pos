@@ -3,11 +3,12 @@
 <div class="tc-form ts" id="telesalud" data-track-skip><form class="ts-primero" data-paso="contacto" method="post" novalidate>
 <p class="ts-lema">Primera consulta gratis, sin tarjeta.</p>
 <label class="ts-campo"><span>Nombre</span><input name="nombre" autocomplete="name" autocapitalize="words" enterkeyhint="next" required maxlength="120"></label>
-<label class="ts-campo"><span>Celular (10 dígitos)</span><input name="telefono" type="tel" inputmode="numeric" autocomplete="tel-national" enterkeyhint="send" required maxlength="20"></label>
+<label class="ts-campo"><span>Celular (10 dígitos)</span><input name="telefono" type="tel" inputmode="numeric" autocomplete="tel-national" enterkeyhint="done" required maxlength="20"></label>
 <label class="ts-trampa" aria-hidden="true">Sitio web<input name="sitio_web" tabindex="-1" autocomplete="off"></label>
 <div class="ts-error" role="alert" hidden></div>
-<button class="ts-btn ts-enorme" data-ev="consulta_gratis">Consulta gratis</button>
-<p class="ts-nota">Al tocar el botón confirmas que tienes 18 años o más y aceptas el <a href="/aviso-de-privacidad" target="_blank">Aviso de privacidad</a>.</p>
+<button class="ts-btn ts-enorme" data-cuando="ahora" data-ev="consulta_ahora">Consulta gratis ahora</button>
+<button class="ts-btn ts-claro" data-cuando="despues" data-ev="agendar_despues">Agendar para después</button>
+<p class="ts-nota">Al continuar confirmas que tienes 18 años o más y aceptas el <a href="/aviso-de-privacidad" target="_blank">Aviso de privacidad</a>.</p>
 </form></div>
 <script>
 // Before the page's scripts arrive: headline for the ad they come from, and a tap on the button that is not lost.
@@ -31,12 +32,15 @@
   if (!hay && !q.get('nueva')) { try { motivo = JSON.parse(sessionStorage.getItem('apolo_motivo')) || ''; } catch (e) { /* private mode */ } }
   var titulo = function (m) { document.querySelector('.tc-hero h1').textContent = TITULOS[m] || TITULOS['']; };
   titulo(motivo);
-  var P = window.APOLO_PRIMERA = { motivo: motivo, nuevo: hay || !!q.get('nueva'), titulo: titulo, listo: false, pendiente: false };
-  document.querySelector('.ts-primero').addEventListener('submit', function (e) { e.preventDefault(); if (P.listo) return; P.pendiente = true; var b = this.querySelector('.ts-btn'); b.disabled = true; b.textContent = 'Un momento…'; });
+  var P = window.APOLO_PRIMERA = { motivo: motivo, nuevo: hay || !!q.get('nueva'), titulo: titulo, listo: false, pendiente: false, cuando: '' };
+  // Which button: the keyboard's own key only moves on or closes, so «ahora» is always a real choice.
+  document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-cuando]'); if (b) P.cuando = b.dataset.cuando; }, true);
+  document.addEventListener('keydown', function (e) { if (e.key !== 'Enter' || !e.target.closest('.ts-primero') || e.target.tagName !== 'INPUT') return; e.preventDefault(); if (e.target.name === 'nombre') e.target.form.telefono.focus(); else e.target.blur(); });
+  document.querySelector('.ts-primero').addEventListener('submit', function (e) { e.preventDefault(); if (P.listo) return; P.pendiente = true; this.querySelectorAll('.ts-btn').forEach(function (b) { b.disabled = true; }); });
 })();
 </script>
 </div></section>
-<section class="tc-sec solo-info" style="background: #FFFFFF"><div><h2>Así funciona</h2><ol class="tc-pasos"><li><b>Déjanos tus datos</b>Solo tu nombre y tu celular. Después eliges el día y la hora.</li><li><b>Entra a tu consulta</b>Te confirmamos tu cita. Antes de la videollamada completas los datos del paciente.</li><li><b>Recibe tu receta</b>Si la necesitas, te llega firmada por correo. Puedes pedir tus medicamentos a domicilio en CDMX.</li></ol></div></section>
+<section class="tc-sec solo-info" style="background: #FFFFFF"><div><h2>Así funciona</h2><ol class="tc-pasos"><li><b>Déjanos tus datos</b>Solo tu nombre y tu celular. Pide tu consulta ahora o agéndala para después.</li><li><b>Entra a tu consulta</b>Te confirmamos tu cita. Antes de la videollamada completas los datos del paciente.</li><li><b>Recibe tu receta</b>Si la necesitas, te llega firmada por correo. Puedes pedir tus medicamentos a domicilio en CDMX.</li></ol></div></section>
 <section class="tc-sec solo-info" style="background: #F5F7FB"><div><h2>¿En qué te podemos ayudar?</h2><div class="ts ts-motivos" style="max-width: none; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr))" data-track-skip>
 <button type="button" data-motivo="general" data-ev="tarjeta_general" data-track-skip><b>Enfermedad general</b><span>Gripa, tos, dolor de garganta y resfriado</span></button>
 <button type="button" data-motivo="peso" data-ev="tarjeta_peso" data-track-skip><b>Control de peso</b><span>Acompañamiento médico para bajar de peso de forma segura</span></button>

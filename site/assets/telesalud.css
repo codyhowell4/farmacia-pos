@@ -57,8 +57,9 @@
 /* First screen: name and phone */
 .ts-primero.ts-primero{gap:12px}.ts-lema{font-size:16px;color:var(--mu)}.ts-primero .ts-nota{font-size:14px;line-height:1.45}.ts-primero .ts-nota a{display:inline!important;min-height:0!important;padding:0!important;font-size:inherit!important;color:var(--az);font-weight:700}
 /* phones: button and acceptance line above the cookie notice, also inside the Facebook and Instagram apps */
-@media(max-width:899px){body:not(.en-consulta) .tc-hero{padding-top:10px!important}body:not(.en-consulta) .tc-hero>div{gap:10px}.tc-hero .tc-form:has(.ts-primero){padding:14px 16px}.ts-primero.ts-primero{gap:9px}.ts-primero .ts-campo{gap:3px}.ts-primero .ts-campo input{min-height:48px;padding:8px 14px}.ts-primero .ts-btn.ts-enorme{min-height:58px}.ts-primero .ts-nota{font-size:13.5px!important}body:has(.ts-primero) .ck-banner{padding:9px 12px!important}}
-@media(max-width:899px) and (max-height:620px){.ts-lema{display:none}}
+@media(max-width:899px){body:not(.en-consulta) .tc-hero{padding-top:10px!important}body:not(.en-consulta) .tc-hero>div{gap:10px}.tc-hero .tc-form:has(.ts-primero){padding:14px 16px}.ts-primero.ts-primero{gap:9px}.ts-primero .ts-campo{gap:3px}.ts-primero .ts-campo input{min-height:48px;padding:8px 14px}.ts-primero .ts-btn{min-height:46px;padding:8px 16px}.ts-primero .ts-btn.ts-enorme{min-height:54px}.ts-primero .ts-nota{font-size:13.5px!important}body:has(.ts-primero) .ck-banner{padding:9px 12px!important}}
+@media(max-width:899px) and (max-height:720px){.ts-lema{display:none}}
+@media(max-width:899px) and (max-height:620px){.ts-primero.ts-primero{gap:7px}.ts-primero .ts-campo input{min-height:44px}.ts-primero .ts-btn.ts-enorme{min-height:50px}.tc-hero .tc-form:has(.ts-primero){padding:10px 14px}}
 @media(max-width:899px) and (max-height:440px){body:has(.ts-primero input:focus) .ck-banner{display:none}} /* keyboard open */
 /* Booking steps */
 .ts-paso{color:var(--az);font-weight:800;font-size:15px}

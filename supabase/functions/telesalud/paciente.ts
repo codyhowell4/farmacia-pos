@@ -106,6 +106,10 @@ const reservar = async (req: Request, b: J) => {
   return { t: token, estado: n.estado, programada: n.programada };
 };
 
+const correoLead = async (s: J, x: { nombre: string; telefono: string; email: string | null; campana: string; ahora: boolean }) => await correo(await correosAdmin(s), x.ahora ? 'Alguien quiere consulta por video ahora' : 'Nueva persona interesada en consulta por video', {
+  titulo: x.ahora ? 'Hay alguien en la fila' : 'Alguien dejó sus datos',
+  parrafos: [x.ahora ? 'Tocó «Consulta gratis ahora» y no hay un médico que atienda en telesalud. Le dijimos que le llamaremos.' : 'Todavía no hay médicos aprobados en telesalud, así que hay que contactarle.', [x.nombre, telVisible(x.telefono), x.email].filter(Boolean).join(' · '), ...(x.campana ? [`Anuncio: ${x.campana}`] : [])],
+  boton: ['Abrir Telesalud', 'https://app.apolofarmacia.com.mx/admin/telesalud'], pie: 'Aviso interno.' });
 // First step of /consulta: name and phone, saved at once so the pharmacy can call.
 const lead = async (req: Request, b: J) => {
   if (b.sitio_web) return { lead: crypto.randomUUID() }; // honeypot
@@ -115,18 +119,22 @@ const lead = async (req: Request, b: J) => {
   exige(nombre.length >= 2, 'Escribe tu nombre');
   // Sent again (lost answer) or corrected from the next step: same row.
   const id = b.intento ? uuid(b.intento) : crypto.randomUUID();
-  if ((await db.from('tele_leads').select('id').eq('id', id).maybeSingle()).data) {
+  const { count } = await db.from('tele_doctors').select('profile_id', { count: 'exact', head: true }).eq('estado', 'aprobado');
+  const fila = !s.activo || s.modo_sin_medico || !count; // nobody to connect them with: they wait for a call
+  const ahora = b.ahora === true ? { quiere_ahora_at: new Date().toISOString() } : {};
+  // A person waiting right now: tell the admins once. Tests send nothing.
+  const avisa = () => correoLead(s, { nombre, telefono, email, campana: b.sin_medir === true ? '' : txt(b.origen?.utm_campaign, 80), ahora: b.ahora === true });
+  const { data: previo } = await db.from('tele_leads').select('id,quiere_ahora_at,es_prueba').eq('id', id).maybeSingle();
+  if (previo) {
     const { data: usado } = await db.from('tele_consults').select('id').eq('lead_id', id).limit(1).maybeSingle();
-    if (!usado) ok(await db.from('tele_leads').update({ nombre, telefono }).eq('id', id).select('id'));
-    return { lead: id };
+    if (!usado) ok(await db.from('tele_leads').update({ nombre, telefono, ...(previo.quiere_ahora_at ? {} : ahora) }).eq('id', id).select('id'));
+    if (!usado && fila && b.ahora === true && !previo.quiere_ahora_at && !previo.es_prueba) await avisa();
+    return { lead: id, fila };
   }
   const { data: av } = b.acepta === true ? await db.from('consent_texts').select('version').eq('type', 'privacidad').eq('active', true).maybeSingle() : { data: null };
-  const l = { id: await guardarLead(req, s, b, { id, nombre, telefono, email, ...(b.acepta === true ? { acepto_at: new Date().toISOString(), aviso_version: av?.version || null } : {}) }) };
-  const { count } = await db.from('tele_doctors').select('profile_id', { count: 'exact', head: true }).eq('estado', 'aprobado');
-  if (!s.activo || (!count && !s.modo_sin_medico)) { // in no-doctor mode the admins hear about each booking instead
-    await correo(await correosAdmin(s), 'Nueva persona interesada en consulta por video', { titulo: 'Alguien dejó sus datos', parrafos: ['Todavía no hay médicos aprobados en telesalud, así que hay que contactarle.', [nombre, telefono, email].filter(Boolean).join(' · ')], boton: ['Abrir Telesalud', 'https://app.apolofarmacia.com.mx/admin/telesalud'], pie: 'Aviso interno.' });
-  }
-  return { lead: l.id };
+  const l = { id: await guardarLead(req, s, b, { id, nombre, telefono, email, ...ahora, ...(b.acepta === true ? { acepto_at: new Date().toISOString(), aviso_version: av?.version || null } : {}) }) };
+  if (b.prueba !== true && fila && (b.ahora === true || !s.activo || !s.modo_sin_medico)) await avisa();
+  return { lead: l.id, fila };
 };
 
 const iniciar = async (req: Request, b: J) => {

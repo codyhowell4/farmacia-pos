@@ -16,7 +16,7 @@
   if (location.search || location.hash) history.replaceState(null, '', location.pathname);
   var leer = function (k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch (e) { return null; } };
   var guardar = function (k, v) { try { if (v == null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } };
-  if (q.get('nueva')) { guardar('apolo_tele', null); guardar('apolo_lead', null); }
+  if (q.get('nueva')) { guardar('apolo_tele', null); guardar('apolo_lead', null); guardar('apolo_fila', null); }
   if (q.get('prueba')) guardar('apolo_prueba', q.get('prueba') !== '0' || null); // ?prueba=1: marked as a test everywhere, for this tab
   var prueba = !!leer('apolo_prueba') || navigator.webdriver === true;
   // Campaign attribution stays with us: it goes only into our own lead record.
@@ -48,7 +48,7 @@
   var pantalla = function (html, paso) { document.body.classList.add('en-consulta'); caja.innerHTML = html; window.scrollTo(0, 0); var t = caja.querySelector('h2'); if (t) { t.tabIndex = -1; t.focus({ preventScroll: true }); } if (paso) M.paso(paso); };
   var error = '<div class="ts-error" role="alert" hidden></div>';
   var EMERGENCIA = '<p class="ts-nota">Si es una emergencia, llama al 911.</p>';
-  if (P.pendiente) { var bp = caja.querySelector('.ts-btn'); bp.disabled = false; bp.textContent = 'Consulta gratis'; }
+  if (P.pendiente) caja.querySelectorAll('.ts-btn').forEach(function (b) { b.disabled = false; });
   var primera = caja.innerHTML; // the first screen comes in the page itself
   var cual = function (slug) { return ((D.inicio || D.config).ofertas).find(function (o) { return o.slug === slug; }); };
   var selector = function () { return '<label class="ts-motivo"><span>Motivo</span><select name="oferta" required><option value="">Elige uno</option>' + D.inicio.ofertas.map(function (o) { return '<option value="' + esc(o.slug) + '"' + (o.slug === D.oferta ? ' selected' : '') + '>' + esc(o.nombre) + '</option>'; }).join('') + '</select></label>'; };
@@ -103,6 +103,12 @@
     })();
   }
 
+  // Asked for a consultation now and no doctor is attending: a real queue, the pharmacy calls them.
+  function pasoFila() {
+    pantalla('<div class="ts-tarjeta"><h2>Ya estás en la fila</h2><p>' + (D.datos.nombre ? 'Gracias, ' + esc(D.datos.nombre.split(' ')[0]) + '. ' : '') + 'En este momento no hay un médico conectado. Te llamamos' + (D.datos.telefono ? ' al <b>' + esc(D.datos.telefono) + '</b>' : '') + ' en cuanto haya uno disponible.</p>' +
+      (D.datos.telefono ? '<p class="ts-nota">¿No es tu número? <button type="button" class="ts-liga" data-corregir data-ev="corregir_contacto">Corregir</button></p>' : '') + '<p>Si prefieres no esperar, elige el día y la hora.</p><button type="button" class="ts-btn ts-claro" data-agendar data-ev="fila_agendar">Agendar para después</button>' + EMERGENCIA + '</div>', 'fila');
+  }
+
   // 1 again, to correct the name or phone
   function pasoContacto() {
     document.body.classList.remove('en-consulta'); caja.innerHTML = primera; window.scrollTo(0, 0); var f = caja.querySelector('form');
@@ -152,9 +158,13 @@
       if (!/^(52)?1?\d{10}$/.test(d.telefono.replace(/\D/g, ''))) valida('telefono', 'Escribe los 10 dígitos de tu celular');
       d.telefono = d.telefono.replace(/\D/g, '').slice(-10);
       D.datos = { nombre: d.nombre, telefono: d.telefono, email: D.datos.email }; D.nuevoLead = D.nuevoLead || nuevoIntento(); // same number if they tap again: one contact only
-      var primeraVez = !D.lead, r = await api('lead', { intento: D.lead || D.nuevoLead, acepta: true, origen: origen, sin_medir: M.rechazo(), prueba: prueba, nombre: d.nombre, telefono: d.telefono, sitio_web: d.sitio_web });
+      var ya = P.cuando === 'ahora', primeraVez = !D.lead, r = await api('lead', { ahora: ya, intento: D.lead || D.nuevoLead, acepta: true, origen: origen, sin_medir: M.rechazo(), prueba: prueba, nombre: d.nombre, telefono: d.telefono, sitio_web: d.sitio_web });
       D.lead = r.lead; guardar('apolo_lead', r.lead); if (primeraVez && !d.sitio_web) { M.logro('contacto'); enviado(); }
-      pasoHorario();
+      guardar('apolo_fila', ya && r.fila || null);
+      if (!ya || d.sitio_web) return void pasoHorario();
+      if (r.fila) return pasoFila();
+      try { D.inicio = D.inicio || await listo; } catch (e) { return void pasoHorario(); }
+      D.ahora = true; D.hora = ''; D.intento = ''; pasoCorreo(); // a doctor is attending: on to the waiting room
     },
     correo: async function (d) {
       D.oferta = d.oferta || ''; D.datos.email = d.email = d.email.trim();
@@ -167,7 +177,7 @@
         if (e.codigo !== 'HORARIO') throw e;
         M.error('api:reservar:horario_ocupado'); D.intento = ''; D.hora = ''; D.inicio = null; pasoHorario('Ese horario se acaba de ocupar. Elige otro; tus datos siguen aquí.'); return;
       }
-      M.logro('reserva'); D.t = r.t; D.intento = ''; guardar('apolo_tele', r.t); guardar('apolo_lead', null);
+      M.logro('reserva'); D.t = r.t; D.intento = ''; guardar('apolo_tele', r.t); guardar('apolo_lead', null); guardar('apolo_fila', null);
       try { await pedirConfig(); } catch (e) { return portal(r.t, ''); } // saved anyway: they can finish from their link
       pasoDatos();
     },
@@ -185,8 +195,8 @@
     var falta = f.querySelector(':invalid:not(fieldset)');
     if (falta && f.dataset.paso === 'datos') { M.error('valida:' + falta.name); fallo(falta.type === 'checkbox' ? 'Acepta los documentos para continuar' : 'Completa los campos que faltan'); falta.focus(); return; }
     var d = {}; new FormData(f).forEach(function (v, k) { d[k] = v; });
-    var b = f.querySelector('.ts-btn'), t = b.textContent; b.disabled = true; b.textContent = 'Un momento…';
-    try { await ENVIO[f.dataset.paso](d); } catch (x) { if (!x.visto) M.error('api:' + f.dataset.paso + ':' + (x.codigo || x.status || 'js')); fallo(x.message); } finally { if (b.isConnected) { b.disabled = false; b.textContent = t; } }
+    var bs = f.querySelectorAll('.ts-btn'), b = f.querySelector('[data-cuando=' + (P.cuando || 'ninguno') + ']') || bs[0], t = b.textContent; bs.forEach(function (y) { y.disabled = true; }); b.textContent = 'Un momento…';
+    try { await ENVIO[f.dataset.paso](d); } catch (x) { if (!x.visto) M.error('api:' + f.dataset.paso + ':' + (x.codigo || x.status || 'js')); fallo(x.message); } finally { if (b.isConnected) { bs.forEach(function (y) { y.disabled = false; }); b.textContent = t; } }
   });
   document.addEventListener('click', async function (e) {
     var x = function (s) { return e.target.closest(s); }, b;
@@ -195,6 +205,7 @@
     if ((b = x('[data-hora]'))) { D.hora = b.dataset.hora; D.ahora = false; D.intento = ''; return pasoCorreo(); }
     if (x('[data-cambiar]')) { var f = caja.querySelector('form'); D.datos.email = f.email.value; D.oferta = f.oferta.value; return pasoHorario(); }
     if (x('[data-corregir]')) return pasoContacto();
+    if (x('[data-agendar]')) { guardar('apolo_fila', null); return pasoHorario(); }
     if (x('[data-despues]')) return portal(D.t, '');
     if (x('[data-reintentar]')) return pasoHorario();
     if (x('[data-ahora]')) { D.ahora = true; D.hora = ''; D.intento = ''; return pasoCorreo(); }
@@ -219,8 +230,8 @@
   }
   if (prueba && !navigator.webdriver) caja.insertAdjacentHTML('beforebegin', '<p class="ts-prueba">Modo de prueba: esta visita no cuenta.</p>');
   listo = pedir(); listo.catch(function () {}); // shown, if it fails, when they get to the times
-  if (D.lead) return void pasoHorario(); // reload after leaving the contact
+  if (D.lead) return void (leer('apolo_fila') ? pasoFila() : pasoHorario()); // reload after leaving the contact
   M.paso('contacto'); P.listo = true;
   caja.querySelectorAll('input').forEach(function (i) { if (i.value) i.dispatchEvent(new Event('input', { bubbles: true })); }); // typed before this script arrived
-  if (P.pendiente) caja.querySelector('.ts-btn').click(); // tapped before this script arrived
+  if (P.pendiente) caja.querySelector('[data-cuando=' + (P.cuando || 'despues') + ']').click(); // tapped before this script arrived
 })();

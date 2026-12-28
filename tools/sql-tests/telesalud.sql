@@ -209,6 +209,9 @@ do $$ declare a uuid := gen_random_uuid(); b uuid := gen_random_uuid(); c uuid :
   update tele_consults set lead_id = b, gestion = 'no_asistio', correo_admin = 'enviado', correo_paciente = 'fallo' where token_hash = 'res1';
   j := tele_embudo_completo(o, now() - interval '1 hour', now() + interval '1 hour', 'zz_camp');
   insert into t_res (prueba, ok, detalle) values ('embudo: página y solicitudes, sin pruebas ni rechazos', (select string_agg(p || ':' || t, ',' order by p) from (select (x->>'paso')::int p, sum((x->>'n')::int) t from jsonb_array_elements(j->'detalle') x group by 1) y) = '1:2,2:1,3:1,4:1,5:1,7:1,10:1,11:1' and j->'errores' = '[]' and j->'anterior' = '{"visitas":1,"vieron":1,"eligieron":1}' and (j->>'rechazaron')::int >= 1 and j->'correos'->>'paciente_fallo' = '1', (j->'detalle')::text);
+  update tele_leads set quiere_ahora_at = now() where id = b;
+  j := tele_embudo_completo(o, now() - interval '1 hour', now() + interval '1 hour', 'zz_camp');
+  insert into t_res (prueba, ok) values ('embudo: cuántos pidieron consulta ahora', j->'eleccion' = '{"ahora":1,"despues":0}' and (select toco_ahora from tele_embudo(o) where campana = 'zz_camp') = 1);
   j := tele_embudo_completo(o, now() - interval '1 hour', now() + interval '1 hour', 'zz_camp', 'movil');
   insert into t_res (prueba, ok) select 'embudo: filtro por dispositivo', sum((x->>'n')::int) filter (where x->>'paso' = '1') = 1 from jsonb_array_elements(j->'detalle') x;
   insert into rate_limit_events (bucket, key) select 'tele-evento', 'lleno' from generate_series(1, 300);
