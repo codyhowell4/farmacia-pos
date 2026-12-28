@@ -249,12 +249,14 @@ export const correosAdmin = async (s: J): Promise<string[]> => {
 export const whatsappListo = (s: J) => !!(s.whatsapp_habilitado && env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID);
 export const whatsappMedico = async (s: J, tel: string) => {
   if (!whatsappListo(s) || !tel) return false;
-  const r = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, {
-    method: 'POST', headers: { Authorization: `Bearer ${env.WHATSAPP_TOKEN}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messaging_product: 'whatsapp', to: '52' + tel.replace(/\D/g, '').slice(-10), type: 'template',
-      template: { name: env.WHATSAPP_TEMPLATE_MEDICO || 'paciente_en_espera', language: { code: 'es_MX' } } }),
-  });
-  if (!r.ok) console.error('[telesalud] whatsapp', r.status, (await r.text()).slice(0, 200));
-  return r.ok;
+  try { // a Meta problem must not stop the email or the queue
+    const r = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, {
+      method: 'POST', headers: { Authorization: `Bearer ${env.WHATSAPP_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messaging_product: 'whatsapp', to: '52' + tel.replace(/\D/g, '').slice(-10), type: 'template',
+        template: { name: env.WHATSAPP_TEMPLATE_MEDICO || 'paciente_en_espera', language: { code: 'es_MX' } } }),
+    });
+    if (!r.ok) console.error('[telesalud] whatsapp', r.status, (await r.text()).slice(0, 200));
+    return r.ok;
+  } catch (e) { console.error('[telesalud] whatsapp', (e as Error).message); return false; }
 };
 export const secretos = () => ({ whatsapp: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), daily: !!env.DAILY_API_KEY, stripe: !!env.STRIPE_SECRET_KEY, correo: !!env.RESEND_API_KEY });

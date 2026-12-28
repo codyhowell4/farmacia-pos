@@ -206,6 +206,9 @@ const carrito = async (a: Alcance, rxId: string) => {
   exige(rx && citas.includes(rx.appointment_id), 'No encontramos esa receta', 404);
   exige(rxValida(rx), 'Esta receta ya venció. Agenda un seguimiento con tu médico.', 409);
   const s = await ajustes(); const items: J[] = []; const fuera: J[] = [];
+  // An antibiotic is dispensed online once per receta (it would be retained at the counter).
+  const { data: surt } = await db.from('tele_orders').select('renglones,reembolso_estado').eq('prescription_id', rx.id).eq('estado', 'pagado');
+  const surtidos = new Set((surt || []).filter((o) => o.reembolso_estado !== 'reembolsado').flatMap((o) => (o.renglones || []).map((x: J) => x.inventory_id)));
   for (const m of (rx.medications || []) as J[]) {
     const { data: cand } = await db.from('inventory').select('id,name,price,quantity,department,controlled_group,expiration_date,item_type').eq('org_id', s.org_id).ilike('name', '%' + txt(m.medication).split(/\s+/)[0].replace(/([%_\\])/g, '\\$1') + '%').order('quantity', { ascending: false }).limit(1000);
     // Names in inventory carry stray spaces; compare them normalised.
@@ -213,6 +216,7 @@ const carrito = async (a: Alcance, rxId: string) => {
     const motivo = !inv || inv.item_type === 'service' ? 'No lo tenemos en línea; puedes surtirlo en la farmacia que prefieras.'
       : inv.controlled_group ? 'Solo se surte en persona con tu receta.'
       : NO_LINEA.test(inv.department || '') && !s.antibioticos_en_linea ? 'Los antibióticos se surten en sucursal con tu receta.'
+      : NO_LINEA.test(inv.department || '') && surtidos.has(inv.id) ? 'Ya surtiste este antibiótico con esta receta. Para otro necesitas una receta nueva.'
       : inv.quantity < 1 || (inv.expiration_date && inv.expiration_date <= hoyMx()) ? 'Agotado por el momento.' : null;
     if (motivo) fuera.push({ nombre: m.medication, motivo }); else items.push({ id: inv!.id, nombre: inv!.name, precio: Number(inv!.price), max: Math.min(3, inv!.quantity), detalle: [m.dosage, m.frequency, m.duration].filter(Boolean).join(' · ') });
   }

@@ -1,5 +1,5 @@
 // Admin panel and packers.
-import { ajustes, b64u, conRol, correo, correoValido, db, enlacePaciente, exige, Falla, fechaLarga, hoyMx, J, lunesDe, ok, secretos, sha256, sumaDias, txt, uuid } from './lib.ts';
+import { ajustes, b64u, conRol, correo, correoValido, db, enlacePaciente, exige, fechaLarga, hoyMx, J, lunesDe, ok, secretos, sha256, sumaDias, txt, uuid } from './lib.ts';
 import { articulosPaquete, cancelarSuscripcion, problemaPaquete, reembolsar } from './pedidos.ts';
 
 const P = 'https://app.apolofarmacia.com.mx';
@@ -49,6 +49,7 @@ const paqueteGuardar = async (uid: string, b: J) => {
   if (Array.isArray(b.items)) {
     const it = (b.items as J[]).map((i) => ({ package_id: id, inventory_id: uuid(i.inventory_id), cantidad: num(i.cantidad, 1, 20, 'Revisa las cantidades'), es_receta: i.es_receta === true, principio: plano1(i.principio) }));
     exige(it.length, 'El paquete necesita al menos un producto'); exige(it.every((i) => !i.es_receta || i.principio), 'Escribe el principio activo de cada producto con receta');
+    const ab = ok(await db.from('inventory').select('id,name').in('id', it.map((i) => i.inventory_id)).ilike('department', '%antibi%')) as J[]; const sin = ab.find((x) => !it.find((i) => i.inventory_id === x.id)!.es_receta); exige(!sin, `${sin?.name} es antibiótico: márcalo con receta`);
     const ctl = ok(await db.from('inventory').select('name').in('id', it.map((i) => i.inventory_id)).not('controlled_group', 'is', null)) as J[]; exige(!ctl.length, 'No se pueden vender medicamentos controlados en línea');
     ok(await db.from('tele_package_items').delete().eq('package_id', id).select('id')); ok(await db.from('tele_package_items').insert(it).select('id'));
     c.requiere_receta = it.some((i) => i.es_receta);
@@ -160,9 +161,8 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
       if (b.soporte_email !== undefined) c.soporte_email = b.soporte_email ? correoValido(b.soporte_email) : null;
       if (b.meta_pixel_id !== undefined) { const p = String(b.meta_pixel_id || '').trim(); exige(!p || /^\d{10,20}$/.test(p), 'El ID del píxel solo lleva números'); c.meta_pixel_id = p || null; }
       if (b.revision && /^[a-z_]{3,40}$/.test(b.revision.clave)) c.revision_sanitaria = { ...s.revision_sanitaria, [b.revision.clave]: b.revision.listo ? { listo: true, por: u.full_name, fecha: ya } : null };
-      if (c.whatsapp_habilitado && !secretos().whatsapp) throw new Falla('Primero hay que conectar el número de WhatsApp Business (Meta).', 409);
-      if (c.menores_habilitado && !s.revision_sanitaria?.menores?.listo) throw new Falla('Falta el visto bueno del responsable sanitario para atender menores.', 409);
-      if (c.antibioticos_en_linea && !s.revision_sanitaria?.antibioticos?.listo) throw new Falla('Falta el visto bueno del responsable sanitario para antibióticos en línea.', 409);
+      // The switches work on their own (Cody, 2026-12-28). revision_sanitaria is only a record, and WhatsApp
+      // sends nothing until its secrets exist (whatsappListo).
       return { ajustes: ok(await db.from('tele_settings').update(c).eq('org_id', s.org_id).select('*').single()) }; }
   }
   return null;
