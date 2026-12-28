@@ -14,6 +14,9 @@ export const recetasDe = async (citas: string[]): Promise<J[]> => citas.length
 export const articulosPaquete = async (paqueteId: string): Promise<J[]> =>
   ok(await db.from('tele_package_items').select('*, inventory(id,name,price,quantity,expiration_date,controlled_group,requires_prescription,department)').eq('package_id', paqueteId)) as J[];
 
+// Consultation and plans only: nothing to pack, ship or prescribe.
+export const esServicio = (o: J) => ['paquete', 'renovacion'].includes(o.tipo) && !(o.renglones || []).length;
+const DIAS_REEMBOLSO = 7; // self-service refund window of a service package
 // Why a package cannot be sold right now (null = it can).
 export const problemaPaquete = (p: J, items: J[]): string | null => {
   if (p.estado !== 'activo') return 'No está aprobado';
@@ -44,18 +47,18 @@ export const verPedido = async (o: J, s: J): Promise<J> => {
     o.subscription_id ? db.from('tele_subscriptions').select('id,estado,proximo_cobro').eq('id', o.subscription_id).single().then((r) => r.data) : null,
     db.from('tele_invoices').select('estado,folio_fiscal').eq('order_id', o.id).maybeSingle().then((r) => r.data),
   ]);
-  const abierto = ['recomendado', 'por_pagar', 'rechazado'].includes(o.estado);
+  const abierto = ['recomendado', 'por_pagar', 'rechazado'].includes(o.estado); const servicio = esServicio(o);
   const vence = rx ? vigencia(rx) : null;
   const pagable = abierto && (!o.prescription_id || rxValida(rx)) && (!!o.prescription_id || Date.now() - Date.parse(o.created_at) < 30 * 864e5);
   return {
-    id: o.id, folio: 'T-' + o.folio, tipo: o.tipo, nombre: o.nombre, estado: o.estado, creado: o.created_at, consulta: o.consult_id,
+    id: o.id, folio: 'T-' + o.folio, tipo: o.tipo, servicio, con_receta: !!o.prescription_id, con_planes: o.oferta === 'peso' && ['paquete', 'renovacion'].includes(o.tipo), nombre: o.nombre, estado: o.estado, creado: o.created_at, consulta: o.consult_id,
     renglones: (o.renglones || []).map((r: J) => ({ nombre: r.name, cantidad: r.cantidad, ...(o.tipo === 'paquete' || o.tipo === 'renovacion' ? {} : { precio: r.precio }) })),
     subtotal: Number(o.subtotal), envio: Number(o.envio), total: Number(o.total), cp: o.cp, direccion: o.direccion,
     paquete: paq ? { descripcion: paq.descripcion, incluye: paq.incluye, dias: paq.dias, cadena_frio: paq.cadena_frio } : null,
     pagable, pagar_hasta: vence, pagado_at: o.pagado_at,
     renovacion: abierto && paq ? opcionRenovacion(o, paq, vence, s) : null,
     entrega: o.entrega, rastreo: o.rastreo, viaje: o.viaje, llega_aprox: o.llega_aprox, enviado_at: o.enviado_at, entregado_at: o.entregado_at,
-    puede_reembolso: o.estado === 'pagado' && !o.reembolso_estado && !['en_camino', 'entregado'].includes(o.entrega),
+    puede_reembolso: o.estado === 'pagado' && !o.reembolso_estado && !['en_camino', 'entregado'].includes(o.entrega) && (!servicio || Date.now() - Date.parse(o.pagado_at) < DIAS_REEMBOLSO * 864e5),
     reembolso: o.reembolso_estado, suscripcion: sub, factura: fac,
   };
 };
@@ -68,7 +71,7 @@ export const opcionRenovacion = (o: J, paq: J, vence: string | null, s: J) => {
   if (proximo > hasta) return null; // the receta would no longer be valid
   return { proximo, hasta, texto:
     `Acepto que Farmacia Apolo cobre automáticamente ${pesos(o.subtotal)} MXN cada ${paq.dias} días a esta tarjeta por el paquete ${o.nombre}. ` +
-    `El siguiente cobro sería el ${fechaDia(proximo)} y se repite solo mientras mi receta esté vigente (hasta el ${fechaDia(hasta)}). ` +
+    `El siguiente cobro sería el ${fechaDia(proximo)} y se repite ${vence ? 'solo mientras mi receta esté vigente' : 'por un máximo de 180 días'} (hasta el ${fechaDia(hasta)}). ` +
     `Me avisarán por correo al menos 5 días antes de cada cobro. Puedo cancelar cuando quiera, sin costo y de inmediato, desde mi enlace o la aplicación.` };
 };
 
@@ -77,9 +80,9 @@ export const prepararPago = async (o: J, b: J, email: string, ip: string): Promi
   const v = await verPedido(o, s);
   exige(o.estado !== 'pagado', 'Este pedido ya está pagado.', 409, 'YA_PAGADO');
   exige(o.estado !== 'cancelado', 'Este pedido ya no está disponible.', 409);
-  exige(v.pagable, 'Este pedido ya no se puede pagar: tu receta venció. Agenda un seguimiento con tu médico.', 409);
+  exige(v.pagable, o.prescription_id ? 'Este pedido ya no se puede pagar: tu receta venció. Agenda un seguimiento con tu médico.' : 'Esta recomendación ya venció. Agenda un seguimiento con tu médico.', 409);
   let cp: string | null = null;
-  if (o.tipo !== 'laboratorio') {
+  if (o.tipo !== 'laboratorio' && !esServicio(o)) {
     cp = String(b.cp || o.cp || '').trim();
     exige(/^(0[1-9]|1[0-6])\d{3}$/.test(cp), 'Por ahora solo entregamos en la Ciudad de México. Revisa tu código postal.', 400, 'FUERA_DE_ZONA');
   }
@@ -159,18 +162,23 @@ export const correoPago = async (id: string) => {
   ]);
   const p = [`Recibimos tu pago de ${pesos(o.total)} MXN (pedido T-${o.folio}).`];
   if (o.tipo === 'laboratorio') p.push('Preséntate en nuestra sucursal de Cometa 4, San Antonio Zomeyucan, con tu número de pedido para tomar tus estudios.');
+  else if (esServicio(o)) p.push('Tu paquete incluye tu consulta médica mensual y tus planes. No hay envío ni necesitas dar una dirección.');
   else p.push(o.direccion ? 'Estamos preparando tu pedido. Te avisaremos por correo cuando salga a tu domicilio.' : 'Falta tu dirección de entrega: agrégala para que podamos enviarlo.');
+  if (o.oferta === 'peso' && ['paquete', 'renovacion'].includes(o.tipo)) p.push('Tu médico te enviará tu plan de alimentación y tu plan de ejercicio por Mensajes, en este mismo enlace.');
   if (o.renovar) p.push('Activaste la renovación automática. Te avisaremos al menos 5 días antes de cada cobro y puedes cancelarla cuando quieras desde tu enlace.');
   if (videos) p.push('En tu enlace también encontrarás videos de orientación para tu tratamiento.');
-  p.push('Si cambias de opinión, te devolvemos el total mientras tu pedido no haya salido de la farmacia. Después del envío no hay devoluciones en medicamentos.');
+  p.push(esServicio(o) ? `Si cambias de opinión, puedes pedir la devolución completa dentro de los ${DIAS_REEMBOLSO} días después de tu pago.` : 'Si cambias de opinión, te devolvemos el total mientras tu pedido no haya salido de la farmacia. Después del envío no hay devoluciones en medicamentos.');
   await correo(c!.email, `Pedido T-${o.folio} confirmado`, { titulo: '¡Gracias! Tu pago quedó listo', parrafos: p, boton: ['Ver mi pedido', await enlacePaciente(o.consult_id, 'pedidos')] });
 };
 
+// Only while no refund is running. Not .or(): on an update the API checks it against the row AFTER the change.
+// deno-lint-ignore no-explicit-any
+export const sinReembolso = (q: any, o: J) => o.reembolso_estado === 'fallido' ? q.eq('reembolso_estado', 'fallido') : q.is('reembolso_estado', null);
 export const reembolsar = async (o: J, quien: string | null): Promise<void> => {
   exige(o.estado === 'pagado', 'Este pedido no tiene un pago que devolver.', 409);
   // Lock first: once the refund starts the packer can no longer dispatch it.
-  const { data: tomado } = await db.from('tele_orders').update({ reembolso_estado: 'en_proceso', solicitud_reembolso_por: quien })
-    .eq('id', o.id).eq('estado', 'pagado').in('entrega', ['por_empacar', 'empacado', 'en_sucursal']).or('reembolso_estado.is.null,reembolso_estado.eq.fallido').select('id').maybeSingle();
+  const { data: tomado } = await sinReembolso(db.from('tele_orders').update({ reembolso_estado: 'en_proceso', solicitud_reembolso_por: quien })
+    .eq('id', o.id).eq('estado', 'pagado').in('entrega', ['por_empacar', 'empacado', 'en_sucursal', 'servicio']), o).select('id').maybeSingle();
   exige(tomado, 'Tu pedido ya salió de la farmacia y no se puede devolver.', 409);
   try {
     const r = await stripe('POST', 'refunds', { payment_intent: o.stripe_payment_intent, 'metadata[tele_order]': o.id }, 'tele-ref-' + o.id);
@@ -212,7 +220,8 @@ export const correoVisita = async (consultId: string, forzar = false): Promise<b
   const p = [`Gracias por tu consulta con ${med?.full_name || 'nuestro médico'}.`];
   if (rxs.length) p.push('Aquí está tu receta con la firma electrónica de tu médico. Ábrela desde el botón para descargarla o imprimirla.');
   else p.push('En tu enlace puedes ver el resumen de tu atención y escribirle a tu médico.');
-  if (pend && rxs.length) p.push(`Tu médico te recomendó ${pend.nombre}. Si lo decides después, puedes pedirlo desde tu enlace mientras tu receta esté vigente (hasta el ${fechaDia(vigencia(rxs[0]))}).`);
+  if (pend?.prescription_id && rxs.length) p.push(`Tu médico te recomendó ${pend.nombre}. Si lo decides después, puedes pedirlo desde tu enlace mientras tu receta esté vigente (hasta el ${fechaDia(vigencia(rxs[0]))}).`);
+  else if (pend?.tipo === 'paquete' && !pend.prescription_id) p.push(`Tu médico te recomendó ${pend.nombre}. Si lo decides después, puedes contratarlo desde tu enlace en los próximos 30 días.`);
   else if (rxs.length) p.push('También puedes pedir tus medicamentos a domicilio en la Ciudad de México o surtir tu receta en la farmacia que prefieras.');
-  return await correo(c.email, 'Tu consulta en Farmacia Apolo', { titulo: rxs.length ? 'Tu receta está lista' : 'Gracias por tu consulta', parrafos: p, html: rxs.map(htmlReceta).join(''), boton: ['Abrir mi consulta', await enlacePaciente(c.id, rxs.length ? 'recetas' : '')] });
+  return await correo(c.email, 'Tu consulta en Farmacia Apolo', { titulo: rxs.length ? 'Tu receta está lista' : 'Gracias por tu consulta', parrafos: p, html: rxs.map(htmlReceta).join(''), boton: ['Abrir mi consulta', await enlacePaciente(c.id, rxs.length ? 'recetas' : pend?.tipo === 'paquete' ? 'paquetes' : '')] });
 };

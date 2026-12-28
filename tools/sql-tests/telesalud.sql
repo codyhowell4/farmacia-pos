@@ -147,6 +147,23 @@ begin
   perform tele_reembolsado(o1, 're_1');
   insert into t_res (prueba, ok, detalle) select 'reembolso regresa existencias y revierte comisión', (select quantity from inventory where id = v_inv.id) = v_inv.quantity - 2 and sum(monto) = 0, sum(monto)::text from tele_payout_items where tipo in ('comision','ajuste') and order_id = o1;
 end $$;
+-- package without products (consultation and plans): one sale, nothing to pack, commission and refund
+do $$ declare o uuid; begin
+  insert into tele_orders (org_id, consult_id, customer_id, doctor_id, oferta, tipo, nombre, renglones, subtotal, envio, total, estado, stripe_payment_intent)
+  select pg_temp.id('org'), pg_temp.id('con_pac2'), pg_temp.id('pac2'), pg_temp.id('docB'), 'zz_prueba', 'paquete', 'Servicio', '[]', 1000, 0, 1000, 'por_pagar', 'pi_3' returning id into o;
+  perform tele_marcar_pagado(o, 'pi_3', 1000);
+  insert into t_res (prueba, ok, detalle) select 'servicio: pagado sin receta, dirección ni empaque', t.estado = 'pagado' and t.entrega = 'servicio' and t.faltantes = '[]' and s.total = 1000 and (select sum(price * quantity) from sale_items where sale_id = s.id) = 1000, t.entrega from tele_orders t join sales s on s.id = t.sale_id where t.id = o;
+  insert into t_res (prueba, ok) select 'servicio: comisión al médico', exists (select 1 from tele_payout_items where order_id = o and monto = 100);
+  perform tele_reembolsado(o, 're_3');
+  insert into t_res (prueba, ok) select 'servicio: se puede devolver', estado = 'cancelado' and reembolso_estado = 'reembolsado' from tele_orders where id = o;
+end $$;
+insert into t_res (prueba, ok, detalle) select 'peso 1: activo, $1,000, sin receta ni productos', estado = 'activo' and precio = 1000 and not requiere_receta and not exists (select 1 from tele_package_items i where i.package_id = p.id), estado from tele_packages p where oferta = 'peso' and nivel = 1;
+insert into t_res (prueba, ok, detalle) select 'peso 2: activo, $3,000, sin receta, suplementos vigentes y con existencia', estado = 'activo' and precio = 3000 and not requiere_receta and confirmar_suplementos
+  and (select count(*) = 2 and bool_and(v.quantity >= i.cantidad and v.expiration_date > current_date and not i.es_receta) from tele_package_items i join inventory v on v.id = i.inventory_id where i.package_id = p.id), estado from tele_packages p where oferta = 'peso' and nivel = 2;
+insert into t_res (prueba, ok, detalle) select 'peso 3: inactivo, sin precio, con receta y frío', estado = 'borrador' and precio is null and requiere_receta and cadena_frio and bloqueo is not null, estado from tele_packages where oferta = 'peso' and nivel = 3;
+insert into t_res (prueba, ok) select 'sin orlistat en paquetes de peso', not exists (select 1 from tele_package_items i join tele_packages p on p.id = i.package_id join inventory v on v.id = i.inventory_id where p.oferta = 'peso' and v.name ilike '%orlistat%');
+do $$ begin update tele_packages set bloqueo = null, estado = 'activo' where oferta = 'peso' and nivel = 3; insert into t_res (prueba, ok) values ('sin precio no se activa', false);
+exception when check_violation then insert into t_res (prueba, ok) values ('sin precio no se activa', true); end $$;
 -- returning patient: only their own doctor; booking respects it too
 insert into tele_consults (org_id, token_hash, oferta, customer_id, email, telefono, ubicacion) values (pg_temp.id('org'), 'vuelve', 'zz_prueba', pg_temp.id('pac1'), 'pac1@prueba.invalid', '55', 'CDMX');
 insert into t_ids select 'con_vuelve', id from tele_consults where token_hash = 'vuelve';

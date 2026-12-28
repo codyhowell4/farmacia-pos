@@ -1,7 +1,7 @@
 // Admin panel and packers.
 import { ajustes, b64u, conRol, correo, correoValido, db, enlacePaciente, exige, Falla, fechaLarga, hoyMx, J, lunesDe, ok, secretos, sha256, sumaDias, txt, uuid } from './lib.ts';
 import { avisarCita, cancelar, fijarHora, horarios } from './paciente.ts';
-import { articulosPaquete, cancelarSuscripcion, problemaPaquete, reembolsar } from './pedidos.ts';
+import { articulosPaquete, cancelarSuscripcion, problemaPaquete, reembolsar, sinReembolso } from './pedidos.ts';
 
 const P = 'https://app.apolofarmacia.com.mx';
 const num = (v: unknown, min: number, max: number, msg: string) => { const n = Number(v); exige(v !== '' && v !== null && Number.isFinite(n) && n >= min && n <= max, msg); return n; };
@@ -16,7 +16,7 @@ const empaque = async (accion: string, req: Request, b: J) => {
   const u = await conRol(req, ['admin', 'pos', 'inventory']);
   if (accion === 'pe_lista') return await pedidos(!!b.todos);
   const { data: o } = await db.from('tele_orders').select('*').eq('id', uuid(b.pedido)).maybeSingle(); exige(o, 'No encontramos ese pedido', 404);
-  const cambia = async (de: string[], x: J) => { const { data } = await db.from('tele_orders').update(x).eq('id', o.id).eq('estado', 'pagado').in('entrega', de).or('reembolso_estado.is.null,reembolso_estado.eq.fallido').select('*').maybeSingle(); exige(data, 'El pedido cambió de estado. Actualiza la lista.', 409); return data as J; };
+  const cambia = async (de: string[], x: J) => { const { data } = await sinReembolso(db.from('tele_orders').update(x).eq('id', o.id).eq('estado', 'pagado').in('entrega', de), o).select('*').maybeSingle(); exige(data, 'El pedido cambió de estado. Actualiza la lista.', 409); return data as J; };
   const ya = new Date().toISOString(); const aviso = async (asunto: string, titulo: string, parrafos: string[]) => { const { data: c } = await db.from('tele_consults').select('email').eq('id', o.consult_id).single(); await correo(c!.email, asunto, { titulo, parrafos, boton: ['Seguir mi pedido', await enlacePaciente(o.consult_id, 'pedidos')] }); };
   switch (accion) {
     case 'pe_empacar': { const por = txt(b.por, 60); exige(por, 'Elige quién empacó'); exige(o.tipo !== 'laboratorio', 'Los estudios se atienden en sucursal'); await cambia(['por_empacar', 'empacado'], { entrega: 'empacado', empacado_por: por, empacado_at: ya }); return { ok: true }; }
@@ -36,7 +36,7 @@ const empaque = async (accion: string, req: Request, b: J) => {
 const paquetes = async () => {
   const ps = ok(await db.from('tele_packages').select('*').order('oferta').order('nivel')) as J[];
   return { ofertas: ok(await db.from('tele_offers').select('slug,nombre,activo,genera_comision').order('orden')), paquetes: await Promise.all(ps.map(async (p) => { const it = await articulosPaquete(p.id);
-    return { ...p, precio: Number(p.precio), problema: problemaPaquete({ ...p, estado: 'activo' }, it), items: it.map((i) => ({ inventory_id: i.inventory_id, nombre: i.inventory.name, precio: Number(i.inventory.price), existencia: i.inventory.quantity, cantidad: i.cantidad, es_receta: i.es_receta, principio: i.principio })) }; })) };
+    return { ...p, precio: p.precio === null ? null : Number(p.precio), problema: problemaPaquete({ ...p, estado: 'activo' }, it), items: it.map((i) => ({ inventory_id: i.inventory_id, nombre: i.inventory.name, precio: Number(i.inventory.price), existencia: i.inventory.quantity, cantidad: i.cantidad, es_receta: i.es_receta, principio: i.principio })) }; })) };
 };
 const paqueteGuardar = async (uid: string, b: J) => {
   const id = uuid(b.id); const p = ok(await db.from('tele_packages').select('*').eq('id', id).single()) as J;
@@ -44,21 +44,22 @@ const paqueteGuardar = async (uid: string, b: J) => {
   if (b.nombre !== undefined) { c.nombre = txt(b.nombre, 80); exige(c.nombre, 'Escribe el nombre'); }
   if (b.descripcion !== undefined) c.descripcion = txt(b.descripcion, 300);
   if (b.incluye !== undefined) c.incluye = (b.incluye as unknown[]).map((x) => txt(x, 160)).filter(Boolean).slice(0, 10);
-  if (b.precio !== undefined) c.precio = num(b.precio, 1, 50000, 'Revisa el precio');
+  if (b.precio !== undefined && !(p.precio === null && b.precio === '')) c.precio = num(b.precio, 1, 50000, 'Revisa el precio');
   if (b.insumos !== undefined) c.insumos = txt(b.insumos, 300) || null;
   if (typeof b.cadena_frio === 'boolean') c.cadena_frio = b.cadena_frio;
   if (Array.isArray(b.items)) {
     const it = (b.items as J[]).map((i) => ({ package_id: id, inventory_id: uuid(i.inventory_id), cantidad: num(i.cantidad, 1, 20, 'Revisa las cantidades'), es_receta: i.es_receta === true, principio: plano1(i.principio) }));
-    exige(it.length, 'El paquete necesita al menos un producto'); exige(it.every((i) => !i.es_receta || i.principio), 'Escribe el principio activo de cada producto con receta');
+    exige(it.every((i) => !i.es_receta || i.principio), 'Escribe el principio activo de cada producto con receta');
     const ab = ok(await db.from('inventory').select('id,name').in('id', it.map((i) => i.inventory_id)).ilike('department', '%antibi%')) as J[]; const sin = ab.find((x) => !it.find((i) => i.inventory_id === x.id)!.es_receta); exige(!sin, `${sin?.name} es antibiótico: márcalo con receta`);
     const ctl = ok(await db.from('inventory').select('name').in('id', it.map((i) => i.inventory_id)).not('controlled_group', 'is', null)) as J[]; exige(!ctl.length, 'No se pueden vender medicamentos controlados en línea');
-    ok(await db.from('tele_package_items').delete().eq('package_id', id).select('id')); ok(await db.from('tele_package_items').insert(it).select('id'));
-    c.requiere_receta = it.some((i) => i.es_receta);
+    ok(await db.from('tele_package_items').delete().eq('package_id', id).select('id')); if (it.length) ok(await db.from('tele_package_items').insert(it).select('id'));
+    c.requiere_receta = it.some((i) => i.es_receta) || (p.requiere_receta && !!p.bloqueo); // a blocked package keeps needing a receta until its medicine is added
   }
-  if (b.quitar_bloqueo === true && p.bloqueo) { exige(txt(b.registro_sanitario, 60), 'Escribe el registro sanitario del producto'); c.bloqueo = null; c.insumos = c.insumos ?? p.insumos; }
+  if (b.quitar_bloqueo === true && p.bloqueo) { exige((c.precio ?? p.precio) !== null, 'Fija el precio primero'); exige((await articulosPaquete(id)).some((i) => i.es_receta), 'Agrega el medicamento y márcalo «Con receta» primero'); exige(txt(b.registro_sanitario, 60), 'Escribe el registro sanitario del producto'); c.bloqueo = null; c.insumos = c.insumos ?? p.insumos; }
   if (b.estado) {
     exige(['borrador', 'activo'].includes(b.estado), 'Estado inválido');
-    if (b.estado === 'activo') { exige(!p.bloqueo || c.bloqueo === null, p.bloqueo || '', 409); exige((await articulosPaquete(id)).length, 'Agrega los productos antes de activarlo'); }
+    if (b.estado === 'activo') { exige(!p.bloqueo || c.bloqueo === null, p.bloqueo || '', 409); exige((c.precio ?? p.precio) !== null, 'Fija el precio antes de activarlo');
+      const it = await articulosPaquete(id); exige(!(c.requiere_receta ?? p.requiere_receta) && !(c.cadena_frio ?? p.cadena_frio) || it.some((i) => i.es_receta), 'Agrega el medicamento y márcalo «Con receta» antes de activarlo'); }
     c.estado = b.estado;
   }
   ok(await db.from('tele_packages').update(c).eq('id', id).select('id').single());

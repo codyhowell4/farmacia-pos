@@ -7,7 +7,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { tele, pesos, fechaHora } from '@/lib/telesalud';
 
 const ORIGEN = 'Farmacia Apolo, Cometa 4, San Antonio Zomeyucan, 53750 Naucalpan de Juárez, México';
-const ENTREGA = { por_empacar: 'Por empacar', empacado: 'Empacado', en_camino: 'En camino', en_sucursal: 'Estudios en sucursal', entregado: 'Entregado' };
+const ENTREGA = { por_empacar: 'Por empacar', empacado: 'Empacado', en_camino: 'En camino', en_sucursal: 'Estudios en sucursal', entregado: 'Entregado', servicio: 'Servicio, sin envío' };
 const dirTexto = (d) => d && [`${d.calle} ${d.numero}${d.interior ? `, int. ${d.interior}` : ''}`, `Col. ${d.colonia}`, d.alcaldia, `CDMX, C.P. ${d.cp}`].join(', ');
 // Uber accepts prefilled pickup and dropoff addresses in its web/app link.
 const uber = (d) => {
@@ -34,7 +34,7 @@ const Pedido = ({ o, admin, refrescar }) => {
       {o.insumos && <p className="text-sm text-slate-700">Agregar: {o.insumos}</p>}
       {o.cadena_frio && <p className="text-sm font-semibold text-[#1E2A8A] flex items-center gap-2"><Snowflake className="w-4 h-4" /> Producto refrigerado: envíalo con gel congelante y sus insumos.</p>}
       {o.faltantes && (!Array.isArray(o.faltantes) || o.faltantes.length > 0) && <p className="text-sm font-medium text-amber-800">Falta existencia de: {Array.isArray(o.faltantes) ? o.faltantes.map((x) => x.nombre || x).join(', ') : String(o.faltantes)}</p>}
-      {o.tipo !== 'laboratorio' && <p className="text-sm flex gap-2"><MapPin className="w-4 h-4 mt-0.5 shrink-0" />{o.direccion ? <span>{dirTexto(o.direccion)}<span className="block text-slate-600">Recibe {o.direccion.recibe} · {o.telefono}{o.direccion.referencias ? ` · ${o.direccion.referencias}` : ''}</span></span> : <span className="text-amber-800">El paciente todavía no captura su dirección.</span>}</p>}
+      {o.tipo !== 'laboratorio' && o.entrega !== 'servicio' && <p className="text-sm flex gap-2"><MapPin className="w-4 h-4 mt-0.5 shrink-0" />{o.direccion ? <span>{dirTexto(o.direccion)}<span className="block text-slate-600">Recibe {o.direccion.recibe} · {o.telefono}{o.direccion.referencias ? ` · ${o.direccion.referencias}` : ''}</span></span> : <span className="text-amber-800">El paciente todavía no captura su dirección.</span>}</p>}
       {activo && o.entrega === 'por_empacar' && (
         <div className="flex flex-wrap items-center gap-2"><span className="text-sm">¿Quién empaca?</span>
           {['Yoss', 'Lety', 'Otro'].map((n) => <Button key={n} type="button" variant={por === n ? 'default' : 'outline'} className="h-11" onClick={() => setPor(n)}>{n}</Button>)}
@@ -54,7 +54,7 @@ const Pedido = ({ o, admin, refrescar }) => {
       )}
       <div className="flex flex-wrap gap-2">
         {activo && ['en_camino', 'en_sucursal'].includes(o.entrega) && <Button className="h-11" disabled={ocupado} onClick={() => hacer('pe_entregar', {}, 'Pedido entregado')}>{o.entrega === 'en_sucursal' ? 'Estudios realizados' : 'Marcar entregado'}</Button>}
-        {admin && o.estado === 'pagado' && o.reembolso !== 'en_proceso' && ['por_empacar', 'empacado', 'en_sucursal'].includes(o.entrega) && <Button variant="ghost" className="h-11 text-red-700" disabled={ocupado} onClick={() => window.confirm(`¿Devolver ${pesos(o.total)} a la tarjeta del paciente?`) && hacer('pe_reembolsar', {}, 'Devolución enviada')}><Undo2 className="w-4 h-4 mr-2" /> Devolver pago</Button>}
+        {admin && o.estado === 'pagado' && o.reembolso !== 'en_proceso' && ['por_empacar', 'empacado', 'en_sucursal', 'servicio'].includes(o.entrega) && <Button variant="ghost" className="h-11 text-red-700" disabled={ocupado} onClick={() => window.confirm(`¿Devolver ${pesos(o.total)} a la tarjeta del paciente?`) && hacer('pe_reembolsar', {}, 'Devolución enviada')}><Undo2 className="w-4 h-4 mr-2" /> Devolver pago</Button>}
       </div>
       {(o.empacado_por || o.entrega === 'en_camino') && <p className="text-xs text-slate-500">{o.empacado_por ? `Empacó ${o.empacado_por}. ` : ''}{o.llega_aprox && o.entrega === 'en_camino' ? `Llega aprox. ${fechaHora(o.llega_aprox)}.` : ''}</p>}
     </li>

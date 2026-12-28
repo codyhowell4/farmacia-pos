@@ -91,7 +91,7 @@
       var c = S.e.consulta;
       if (S.enLlamada && (!c || c.estado !== 'aceptada')) {
         if (pagando()) return; // the doctor hung up while the card form is open: let the patient finish
-        var q = S.e.pedido; S.enLlamada = false; S.vista = q && q.estado === 'pagado' && !q.direccion && q.tipo !== 'laboratorio' ? 'pedidos' : 'recetas'; S.recien = true; S.pantalla = ''; hoja.hidden = true;
+        var q = S.e.pedido; S.enLlamada = false; S.vista = q && q.estado === 'pagado' && !q.direccion && !q.servicio && q.tipo !== 'laboratorio' ? 'pedidos' : 'recetas'; S.recien = true; S.pantalla = ''; hoja.hidden = true;
       }
       if (esVisita(c) && (!S.vista || c.estado === 'aceptada' && S.enLlamada)) return visita(c);
       if (!S.vista) S.vista = c || o.enApp ? 'recetas' : 'recetas';
@@ -174,30 +174,32 @@
     function pedido(p) {
       var h = '<article class="ts-pedido" data-pedido="' + p.id + '"><h3>' + esc(p.nombre) + '</h3>';
       if (p.paquete && p.estado !== 'pagado') h += '<p>' + esc(p.paquete.descripcion) + '</p><ul class="ts-lista">' + (p.paquete.incluye || []).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' + (p.paquete.cadena_frio ? '<p class="ts-nota">Se envía refrigerado, con gel congelante e insumos.</p>' : '');
-      else h += '<ul class="ts-lista">' + p.renglones.map(function (r) { return '<li>' + r.cantidad + ' × ' + esc(r.nombre) + (r.precio ? ' <span>' + pesos(r.precio * r.cantidad) + '</span>' : '') + '</li>'; }).join('') + '</ul>';
-      h += '<dl class="ts-total"><div><dt>' + (p.paquete ? 'Primer mes' : 'Subtotal') + '</dt><dd>' + pesos(p.subtotal) + '</dd></div>' + (p.tipo === 'laboratorio' ? '' : '<div><dt>Envío en CDMX</dt><dd>' + (p.envio ? pesos(p.envio) : 'Gratis') + '</dd></div>') + '<div class="ts-suma"><dt>Total</dt><dd>' + pesos(p.total) + '</dd></div></dl>';
+      else h += '<ul class="ts-lista">' + p.renglones.map(function (r) { return '<li>' + r.cantidad + ' × ' + esc(r.nombre) + (r.precio ? ' <span>' + pesos(r.precio * r.cantidad) + '</span>' : '') + '</li>'; }).concat(p.servicio && p.paquete ? (p.paquete.incluye || []).map(function (x) { return '<li>' + esc(x) + '</li>'; }) : []).join('') + '</ul>';
+      h += '<dl class="ts-total"><div><dt>' + (p.paquete ? 'Primer mes' : 'Subtotal') + '</dt><dd>' + pesos(p.subtotal) + '</dd></div>' + (p.tipo === 'laboratorio' || p.servicio ? '' : '<div><dt>Envío en CDMX</dt><dd>' + (p.envio ? pesos(p.envio) : 'Gratis') + '</dd></div>') + '<div class="ts-suma"><dt>Total</dt><dd>' + pesos(p.total) + '</dd></div></dl>';
       if (p.reembolso === 'reembolsado') return h + '<p class="ts-ok">Tu pago fue devuelto. Tu banco lo mostrará en 5 a 10 días hábiles.</p></article>';
       if (p.reembolso === 'en_proceso') return h + '<p>Tu devolución está en proceso.</p></article>';
       if (p.estado === 'pagado') return h + pagado(p) + '</article>';
-      if (!p.pagable) return h + '<p>Tu receta ya venció. Agenda un seguimiento para renovarla.</p></article>';
+      if (!p.pagable) return h + '<p>' + (p.con_receta ? 'Tu receta ya venció. Agenda un seguimiento para renovarla.' : 'Esta recomendación ya venció. Agenda un seguimiento con tu médico.') + '</p></article>';
       return h + '<div class="ts-pago">' + paso(p) + '</div></article>';
     }
     function paso(p) {
-      if (p.estado === 'recomendado' && !(S.pago[p.id] || {}).si) return '<div class="ts-fila"><button class="ts-btn" data-a="quiero">' + (p.tipo === 'laboratorio' ? 'Quiero estos estudios' : 'Quiero este paquete') + '</button><button class="ts-btn ts-claro" data-a="no">Ahora no</button></div><p class="ts-nota">Tú decides. Si prefieres no comprar, recibirás tu receta por correo.</p>';
-      return '<form data-f="pagar">' + (p.tipo === 'laboratorio' ? '<p class="ts-nota">Los estudios se realizan en Farmacia Apolo, Cometa 4, San Antonio Zomeyucan, Naucalpan.</p>' : campo('cp', 'Código postal de entrega (CDMX)', p.cp, 'inputmode="numeric" maxlength="5" pattern="[0-9]{5}" required autocomplete="postal-code"')) +
+      if (p.estado === 'recomendado' && !(S.pago[p.id] || {}).si) return '<div class="ts-fila"><button class="ts-btn" data-a="quiero">' + (p.tipo === 'laboratorio' ? 'Quiero estos estudios' : 'Quiero este paquete') + '</button><button class="ts-btn ts-claro" data-a="no">Ahora no</button></div><p class="ts-nota">Tú decides.' + (p.paquete && !p.con_receta ? ' Si lo piensas, podrás contratarlo después desde tu enlace.' : ' Si prefieres no comprar, recibirás tu receta por correo.') + '</p>';
+      return '<form data-f="pagar">' + (p.tipo === 'laboratorio' ? '<p class="ts-nota">Los estudios se realizan en Farmacia Apolo, Cometa 4, San Antonio Zomeyucan, Naucalpan.</p>' : p.servicio ? '<p class="ts-nota">Este paquete no lleva envío: es tu consulta mensual y tus planes.</p>' : campo('cp', 'Código postal de entrega (CDMX)', p.cp, 'inputmode="numeric" maxlength="5" pattern="[0-9]{5}" required autocomplete="postal-code"')) +
         (p.renovacion ? '<label class="ts-check"><input type="checkbox" name="renovar"><span><b>Renovar cada mes (opcional).</b> ' + esc(p.renovacion.texto) + '</span></label>' : '') +
-        '<button class="ts-btn">Continuar al pago</button><p class="ts-nota">' + (p.tipo === 'laboratorio' ? 'Puedes pedir la devolución completa antes de realizarte los estudios.' : 'Devolución completa si cancelas antes del envío. Después del envío no hay devoluciones en medicamentos.') + (p.pagar_hasta ? ' Puedes pagar hasta el ' + fecha(p.pagar_hasta) + ', mientras tu receta esté vigente.' : '') + '</p></form>' +
+        '<button class="ts-btn">Continuar al pago</button><p class="ts-nota">' + (p.tipo === 'laboratorio' ? 'Puedes pedir la devolución completa antes de realizarte los estudios.' : p.servicio ? 'Puedes pedir la devolución completa dentro de los 7 días después de tu pago.' : 'Devolución completa si cancelas antes del envío. Después del envío no hay devoluciones en medicamentos.') + (p.pagar_hasta ? ' Puedes pagar hasta el ' + fecha(p.pagar_hasta) + ', mientras tu receta esté vigente.' : '') + '</p></form>' +
         (p.estado !== 'rechazado' ? '<button class="ts-texto" data-a="no">' + (p.tipo === 'receta' ? 'Solo quiero mi receta' : 'Ahora no') + '</button>' : '');
     }
     function pagado(p) {
       var h = '<p class="ts-ok">Pago recibido. Pedido ' + esc(p.folio) + '.</p>', e = ENTREGA[p.entrega] || ['', 0];
       if (p.tipo === 'laboratorio') h += '<p>' + (p.entrega === 'entregado' ? 'Estudios realizados.' : 'Muestra tu número de pedido en Farmacia Apolo, Cometa 4, San Antonio Zomeyucan, Naucalpan. Abierto de 8:00 a 22:00.') + '</p>';
+      else if (p.servicio) h += '<p>Tu consulta médica mensual y tus planes ya están incluidos. No necesitas dar una dirección.</p>';
       else if (!p.direccion || S.abierto['dir' + p.id]) h += direccion(p);
       else {
         h += '<ol class="ts-ruta">' + ['Preparando', 'Empacado', 'En camino', 'Entregado'].map(function (t, i) { return '<li' + (i < e[1] ? ' class="ya"' : '') + (i === e[1] - 1 ? ' aria-current="step"' : '') + '>' + t + '</li>'; }).join('') + '</ol>';
         if (p.entrega === 'en_camino') h += '<p><b>Llega aproximadamente a las ' + esc(hora(p.llega_aprox)) + '</b></p>' + (p.viaje ? '<p>Tu envío: ' + esc(p.viaje) + '</p>' : '') + (linkSeguro(p.rastreo) ? '<a class="ts-btn" target="_blank" rel="noopener noreferrer" href="' + esc(linkSeguro(p.rastreo)) + '">Seguir mi envío</a>' : p.rastreo ? '<p>Rastreo: <b>' + esc(p.rastreo) + '</b></p>' : '');
         h += '<p class="ts-nota">Se entrega en ' + esc(p.direccion.calle + ' ' + p.direccion.numero + ', ' + p.direccion.colonia) + '.' + (['por_empacar', 'empacado'].indexOf(p.entrega) >= 0 ? ' <button type="button" class="ts-liga" data-a="dir">Cambiar</button>' : '') + '</p>';
       }
+      if (p.con_planes) h += '<p>Tu médico te enviará tu plan de alimentación y tu plan de ejercicio en <b>Mensajes</b>.</p>';
       if (p.factura) h += '<p class="ts-nota">' + (p.factura.estado === 'emitida' ? 'Tu factura ya fue emitida. ' + esc(p.factura.folio_fiscal || '') : 'Estamos preparando tu factura.') + '</p>';
       else if (!S.enLlamada) h += '<details class="ts-detalle"><summary>Pedir factura</summary><form data-f="factura">' + campo('rfc', 'RFC', '', 'maxlength="13" required autocapitalize="characters"') + campo('razon_social', 'Nombre o razón social', '', 'required') + '<label class="ts-campo"><span>Régimen fiscal</span><select name="regimen">' + opciones(REGIMENES) + '</select></label>' + campo('cp_fiscal', 'Código postal fiscal', '', 'inputmode="numeric" maxlength="5" required') + '<label class="ts-campo"><span>Uso de la factura</span><select name="uso_cfdi">' + opciones(USOS) + '</select></label>' + campo('email', 'Correo para enviarla', '', 'type="email" required') + '<button class="ts-btn">Enviar datos</button></form></details>';
       if (p.puede_reembolso && !S.enLlamada) h += '<button class="ts-texto" data-a="devolver">Cancelar y recibir mi devolución</button>';
@@ -269,7 +271,7 @@
     }
     function lista(l, t) { return l.length ? l.map(function (p) { return '<div class="ts-tarjeta">' + pedido(p) + '</div>'; }).join('') : vacio(t); }
     function miPlan(plan) {
-      var s = S.p.suscripciones.map(function (x) { return '<div class="ts-tarjeta" data-sub="' + x.id + '"><h3>' + esc(x.nombre) + '</h3><p>' + (x.estado === 'activa' ? 'Se renueva cada ' + x.dias + ' días por ' + pesos(x.precio) + '. Próximo cobro: <b>' + fecha(x.proximo_cobro) + '</b>. Termina el ' + fecha(x.vence) + ', cuando vence tu receta.' : x.estado === 'pago_fallido' ? 'El último cobro no pasó. Escríbenos si quieres continuar.' : 'La renovación está cancelada. No habrá más cobros.') + '</p>' + (x.estado === 'activa' ? '<button class="ts-btn ts-claro" data-a="cancelar-sub">Cancelar renovación</button>' : '') + '</div>'; }).join('');
+      var s = S.p.suscripciones.map(function (x) { return '<div class="ts-tarjeta" data-sub="' + x.id + '"><h3>' + esc(x.nombre) + '</h3><p>' + (x.estado === 'activa' ? 'Se renueva cada ' + x.dias + ' días por ' + pesos(x.precio) + '. Próximo cobro: <b>' + fecha(x.proximo_cobro) + '</b>. Termina el ' + fecha(x.vence) + (x.con_receta ? ', cuando vence tu receta.' : '.') : x.estado === 'pago_fallido' ? 'El último cobro no pasó. Escríbenos si quieres continuar.' : 'La renovación está cancelada. No habrá más cobros.') + '</p>' + (x.estado === 'activa' ? '<button class="ts-btn ts-claro" data-a="cancelar-sub">Cancelar renovación</button>' : '') + '</div>'; }).join('');
       return s + (plan.length ? lista(plan) : s ? '' : vacio('Aquí verás el paquete que te recomiende tu médico y tu renovación mensual.'));
     }
     function videos() {
@@ -317,7 +319,7 @@
       plegar: function (b) { var x = hoja.querySelector('.ts-hoja-cuerpo'); x.hidden = !x.hidden; b.textContent = x.hidden ? 'Ver' : 'Ocultar'; b.setAttribute('aria-expanded', String(!x.hidden)); },
       ver: async function (b) { S.vista = b.dataset.v; S.recien = false; await portal(true); repetir(S.vista === 'mensajes' ? 8000 : 20000); },
       quiero: function (b, art, p) { S.pago[p.id] = { si: true }; art.querySelector('.ts-pago').innerHTML = paso(p); },
-      no: async function (b, art, p) { await api('rechazar', { pedido: p.id }); delete S.pago[p.id]; if (S.enLlamada) { hoja.innerHTML = '<div class="ts-hoja-cab"><b>Está bien. Te enviaremos tu receta y el enlace de pago por correo.</b><button type="button" class="ts-texto" data-a="cerrar">Cerrar</button></div>'; S.firma = [p.id, 'rechazado', p.entrega, !!p.direccion].join(); } else { var con = S.p && S.p.recetas.find(function (r) { return r.consulta === p.consulta; }); S.vista = 'recetas'; await portal(true); if (con && p.tipo !== 'laboratorio') { await api('receta_correo', { consulta: con.consulta }); mensaje('Te enviamos tu receta por correo.'); } } },
+      no: async function (b, art, p) { await api('rechazar', { pedido: p.id }); delete S.pago[p.id]; if (S.enLlamada) { hoja.innerHTML = '<div class="ts-hoja-cab"><b>' + (p.paquete && !p.con_receta ? 'Está bien. Podrás contratarlo después desde el enlace que te enviaremos por correo.' : 'Está bien. Te enviaremos tu receta y el enlace de pago por correo.') + '</b><button type="button" class="ts-texto" data-a="cerrar">Cerrar</button></div>'; S.firma = [p.id, 'rechazado', p.entrega, !!p.direccion].join(); } else { var con = S.p && S.p.recetas.find(function (r) { return r.consulta === p.consulta; }); S.vista = 'recetas'; await portal(true); if (con && p.tipo !== 'laboratorio') { await api('receta_correo', { consulta: con.consulta }); mensaje('Te enviamos tu receta por correo.'); } } },
       cerrar: function () { hoja.hidden = true; },
       atras: async function (b, art, p) { S.pago[p.id] = { si: true }; art.querySelector('.ts-pago').innerHTML = paso(p); },
       dir: function (b, art, p) { S.abierto['dir' + p.id] = true; redibuja(art, p); },

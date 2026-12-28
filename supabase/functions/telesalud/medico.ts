@@ -162,7 +162,7 @@ const llamada = async (c: J) => {
   }
   const rxs = c.appointment_id ? await recetasDe([c.appointment_id]) : [];
   return { consulta: { ...(await resumen(c)), en_llamada: await enLlamada(c) }, recetas: rxs.map((r) => ({ id: r.id, folio: r.prescription_number, vence: vigencia(r), medicamentos: (r.medications || []).map((m: J) => m.medication) })),
-    pedidos: (peds || []).map((o) => ({ id: o.id, tipo: o.tipo, package_id: o.package_id, nombre: o.nombre, total: Number(o.total), estado: o.estado })) };
+    pedidos: (peds || []).map((o) => ({ id: o.id, tipo: o.tipo, package_id: o.package_id, nombre: o.nombre, total: Number(o.total), estado: o.estado, con_planes: o.oferta === 'peso' && o.tipo === 'paquete' })) };
 };
 const paquetes = async (c: J) => {
   const [ps, lab, rxs] = await Promise.all([
@@ -175,7 +175,7 @@ const paquetes = async (c: J) => {
   return {
     motivos: motivosDe(c).filter((x, i, l) => l.indexOf(x) === i).map((x) => ({ slug: x, nombre: ofs?.find((o) => o.slug === x)?.nombre || x })), // main reason first
     paquetes: await Promise.all((ok(ps) as J[]).sort((a, z) => orden(a) - orden(z)).map(async (p) => { const it = await articulosPaquete(p.id); const activo = p.estado === 'activo'; const prob = activo ? problemaPaquete(p, it) || faltaEnReceta(it, rx) || (p.requiere_receta && !rx ? 'Primero genera y firma la receta de esta consulta' : null) : p.bloqueo || 'La farmacia todavía no activa este paquete.';
-      return { id: p.id, activo, motivo: p.oferta, oferta: ofs?.find((o) => o.slug === p.oferta)?.nombre, nivel: p.nivel, nombre: p.nombre, descripcion: p.descripcion, incluye: p.incluye, precio: Number(p.precio), requiere_receta: p.requiere_receta, problema: prob,
+      return { id: p.id, activo, motivo: p.oferta, oferta: ofs?.find((o) => o.slug === p.oferta)?.nombre, nivel: p.nivel, nombre: p.nombre, descripcion: p.descripcion, incluye: p.incluye, precio: p.precio === null ? null : Number(p.precio), requiere_receta: p.requiere_receta, confirmar: p.confirmar_suplementos, problema: prob,
         receta_pide: it.filter((i) => i.es_receta).map((i) => ({ principio: i.principio, producto: i.inventory.name, cantidad: i.cantidad })) }; })),
     laboratorios: (ok(lab) as J[]).map((x) => ({ id: x.id, nombre: x.name, precio: Number(x.price) })),
   };
@@ -198,14 +198,16 @@ const recomendar = async (u: Usuario, b: J) => {
   const prob = problemaPaquete(p, it) || faltaEnReceta(it, rx) || (p.requiere_receta && !rx ? 'Primero genera y firma la receta de esta consulta' : null);
   exige(!prob, prob || '', 409);
   exige(!(await db.from('tele_orders').select('id').eq('consult_id', c.id).eq('tipo', 'paquete').eq('estado', 'pagado').limit(1).maybeSingle()).data, 'El paciente ya pagó un paquete en esta consulta.', 409);
+  exige(!p.confirmar_suplementos || b.confirmo === true, 'Confirma que los suplementos son adecuados para este paciente.', 409);
+  const rxId = p.requiere_receta ? rx!.id : null; // a package without medicine never depends on a receta
   // Clicking the same package twice must not replace what the patient is paying.
-  const { data: igual } = await db.from('tele_orders').select('id').eq('consult_id', c.id).eq('package_id', p.id).eq('prescription_id', rx?.id || '00000000-0000-0000-0000-000000000000').eq('subtotal', Number(p.precio)).in('estado', ['recomendado', 'por_pagar']).limit(1).maybeSingle();
+  const { data: igual } = await db.from('tele_orders').select('id').eq('consult_id', c.id).eq('package_id', p.id).filter('prescription_id', rxId ? 'eq' : 'is', rxId || 'null').eq('subtotal', Number(p.precio)).in('estado', ['recomendado', 'por_pagar']).limit(1).maybeSingle();
   if (igual) return { pedido: igual.id };
   await limpiar(c, ['paquete', 'receta']);
-  const sub = Number(p.precio), envio = envioPara(s, sub);
+  const sub = Number(p.precio), envio = it.length ? envioPara(s, sub) : 0;
   // Line prices: list price, scaled down only if the list total exceeds the package price.
   const lista = it.reduce((t, i) => t + Number(i.inventory.price) * i.cantidad, 0); const f = lista > sub ? sub / lista : 1;
-  const o = ok(await db.from('tele_orders').insert({ org_id: c.org_id, consult_id: c.id, customer_id: c.customer_id, doctor_id: u.id, oferta: p.oferta, tipo: 'paquete', package_id: p.id, prescription_id: rx?.id || null, nombre: p.nombre,
+  const o = ok(await db.from('tele_orders').insert({ org_id: c.org_id, consult_id: c.id, customer_id: c.customer_id, doctor_id: u.id, oferta: p.oferta, tipo: 'paquete', package_id: p.id, prescription_id: rxId, suplementos_confirmados_at: p.confirmar_suplementos ? new Date().toISOString() : null, nombre: p.nombre,
     renglones: it.map((i) => ({ inventory_id: i.inventory_id, name: i.inventory.name, cantidad: i.cantidad, precio: Math.floor(Number(i.inventory.price) * f * 100) / 100, receta: i.es_receta })), subtotal: sub, envio, total: sub + envio }).select('id').single()) as J;
   return { pedido: o.id };
 };

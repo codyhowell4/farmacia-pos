@@ -96,16 +96,19 @@ const Paquetes = () => {
 };
 const Paquete = ({ p, cargar }) => {
   const [editar, setEditar] = useState(false); const [reg, setReg] = useState('');
-  const [f, setF] = useState({ nombre: p.nombre, descripcion: p.descripcion || '', precio: String(p.precio), incluye: (p.incluye || []).join('\n'), insumos: p.insumos || '', cadena_frio: p.cadena_frio, items: p.items });
+  const [f, setF] = useState({ nombre: p.nombre, descripcion: p.descripcion || '', precio: p.precio == null ? '' : String(p.precio), incluye: (p.incluye || []).join('\n'), insumos: p.insumos || '', cadena_frio: p.cadena_frio, items: p.items });
   const [q, setQ] = useState(''); const [res, setRes] = useState([]);
   const buscar = async () => { const r = await hacer('ad_buscar', { q }); if (r) setRes(r.items); };
   const item = (i, x) => setF({ ...f, items: f.items.map((y, j) => (j === i ? { ...y, ...x } : y)) });
   const costo = p.items.reduce((t, i) => t + i.precio * i.cantidad, 0);
-  return <Caja titulo={`Paquete ${p.nivel}: ${p.nombre} · ${pesos(p.precio)} al mes`} extra={<span className={`text-sm font-semibold ${p.estado === 'activo' ? 'text-emerald-700' : 'text-slate-500'}`}>{p.estado === 'activo' ? 'Activo' : 'Borrador'}</span>}>
+  return <Caja titulo={`Paquete ${p.nivel}: ${p.nombre} · ${p.precio == null ? 'Precio por definir' : `${pesos(p.precio)} al mes`}`} extra={<span className={`text-sm font-semibold ${p.estado === 'activo' ? 'text-emerald-700' : 'text-slate-500'}`}>{p.estado === 'activo' ? 'Activo' : 'Borrador'}</span>}>
     <p className="text-sm text-slate-600">{p.descripcion}</p>
     <ul className="text-sm mt-2 space-y-1">{p.items.map((i) => <li key={i.inventory_id}>{i.cantidad} × {i.nombre}{i.es_receta ? ' (con receta)' : ''} <span className={i.existencia < i.cantidad ? 'text-red-700 font-medium' : 'text-slate-500'}>· existencia {i.existencia}</span></li>)}</ul>
+    {!p.items.length && <p className="text-sm text-slate-600 mt-1">Sin productos: solo consulta y planes, sin envío.</p>}
+    {p.confirmar_suplementos && <p className="text-sm text-slate-600 mt-1">El médico debe confirmar que los suplementos son adecuados para el paciente.</p>}
     {p.items.length > 0 && <p className="text-sm text-slate-600 mt-1">Precio de venta de los productos por separado: {pesos(costo)}</p>}
     {p.problema && <p className="text-sm text-amber-800 font-medium mt-2">{p.problema}</p>}
+    {p.bloqueo && <p className="text-sm text-amber-800 font-medium mt-2">{p.bloqueo}</p>}
     {p.bloqueo && <div className="mt-3 flex flex-wrap items-end gap-2"><div className="w-64"><Txt etiqueta="Registro sanitario COFEPRIS del producto" value={reg} onChange={(e) => setReg(e.target.value)} /></div><Button variant="outline" disabled={!reg.trim()} onClick={() => hacer('ad_paquete', { id: p.id, quitar_bloqueo: true, registro_sanitario: reg }, 'Registro guardado', cargar)}>Guardar registro</Button></div>}
     <div className="flex flex-wrap gap-2 mt-3"><Button variant="outline" onClick={() => setEditar(!editar)}>{editar ? 'Cerrar edición' : 'Editar'}</Button>{p.estado === 'activo' ? <Button variant="outline" onClick={() => hacer('ad_paquete', { id: p.id, estado: 'borrador' }, 'Paquete oculto', cargar)}>Ocultar</Button> : <Button disabled={!!p.bloqueo} onClick={() => hacer('ad_paquete', { id: p.id, estado: 'activo' }, 'Paquete activo', cargar)}>Aprobar y activar</Button>}</div>
     {editar && <div className="mt-4 space-y-3 border-t border-slate-200 pt-4"><div className="grid sm:grid-cols-2 gap-3"><Txt etiqueta="Nombre" value={f.nombre} onChange={(e) => setF({ ...f, nombre: e.target.value })} /><Txt etiqueta="Precio mensual (MXN)" inputMode="decimal" value={f.precio} onChange={(e) => setF({ ...f, precio: e.target.value })} /></div><Txt etiqueta="Descripción" value={f.descripcion} onChange={(e) => setF({ ...f, descripcion: e.target.value })} />
@@ -114,7 +117,7 @@ const Paquete = ({ p, cargar }) => {
       <div className="space-y-2">{f.items.map((i, n) => <div key={i.inventory_id} className="flex flex-wrap items-center gap-2 text-sm rounded-lg bg-slate-50 p-2"><span className="flex-1 min-w-[180px]">{i.nombre}</span><Input aria-label="Cantidad" className="w-16" inputMode="numeric" value={i.cantidad} onChange={(e) => item(n, { cantidad: e.target.value })} /><label className="flex items-center gap-2"><input type="checkbox" checked={i.es_receta} onChange={(e) => item(n, { es_receta: e.target.checked })} /> Con receta</label>{i.es_receta && <Input aria-label="Principio activo" placeholder="Principio activo" className="w-40" value={i.principio || ''} onChange={(e) => item(n, { principio: e.target.value })} />}<Button variant="ghost" size="icon" aria-label="Quitar" onClick={() => setF({ ...f, items: f.items.filter((_, j) => j !== n) })}><Trash2 className="w-4 h-4" /></Button></div>)}</div>
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); buscar(); }}><Input aria-label="Buscar producto" placeholder="Buscar en inventario" value={q} onChange={(e) => setQ(e.target.value)} /><Button type="submit" variant="outline"><Search className="w-4 h-4" /></Button></form>
       {res.map((r) => <button key={r.id} type="button" className="block w-full text-left text-sm p-2 rounded hover:bg-slate-50" onClick={() => { if (!f.items.some((i) => i.inventory_id === r.id)) setF({ ...f, items: [...f.items, { inventory_id: r.id, nombre: r.name, cantidad: 1, es_receta: !!r.requires_prescription, principio: '' }] }); setRes([]); setQ(''); }}>{r.name} · {pesos(r.price)} · existencia {r.quantity}</button>)}
-      <Button onClick={() => hacer('ad_paquete', { id: p.id, ...f, incluye: f.incluye.split('\n'), items: f.items.length ? f.items : undefined }, 'Paquete guardado', cargar)}>Guardar cambios</Button></div>}
+      <Button onClick={() => hacer('ad_paquete', { id: p.id, ...f, incluye: f.incluye.split('\n'), items: f.items }, 'Paquete guardado', cargar)}>Guardar cambios</Button></div>}
   </Caja>;
 };
 

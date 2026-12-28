@@ -4,7 +4,7 @@ import {
   hoyMx, ipDe, J, limite, ok, pase, plano, sala, sha256, stripe, telValido, todosAdmins, txt, usuario, uuid,
 } from './lib.ts';
 import QRCode from 'npm:qrcode@1.5.4';
-import { cancelarSuscripcion, correoPago, correoVisita, envioPara, finalizarPago, prepararPago, recetasDe, reembolsar, rxValida, verPedido, vigencia } from './pedidos.ts';
+import { esServicio, cancelarSuscripcion, correoPago, correoVisita, envioPara, finalizarPago, prepararPago, recetasDe, reembolsar, rxValida, verPedido, vigencia } from './pedidos.ts';
 
 const CONSENTS = ['privacidad', 'general', 'teleconsulta', 'firma_electronica'];
 const medicoPublico = async (id: string | null) => {
@@ -311,7 +311,7 @@ const portal = async (a: Alcance) => {
     consultas: a.consultas.map((c) => ({ id: c.id, estado: c.estado, oferta: nom(c.oferta), por_confirmar: c.estado === 'agendada' && c.por_confirmar, fecha: c.programada || c.aceptada_at || c.created_at, medico: (meds as J[]).find((m) => m.id === c.doctor_id)?.nombre || null })),
     recetas: rxs.map((r) => ({ id: r.id, consulta: a.consultas.find((c) => c.appointment_id === r.appointment_id)?.id || null, folio: r.prescription_number, fecha: r.prescription_date, medico: r.doctor_name, vence: vigencia(r), vigente: rxValida(r), medicamentos: (r.medications || []).map((m: J) => m.medication) })),
     pedidos: await Promise.all([...(peds || []).filter((o) => !(ofrecido(o) && enCurso.has(o.consult_id))), ...canc].map((o) => verPedido(o, s))),
-    suscripciones: (subs || []).map((x) => ({ id: x.id, nombre: (x as J).tele_packages?.nombre, precio: Number(x.precio), dias: x.dias, estado: x.estado, proximo_cobro: x.proximo_cobro, vence: x.vence })),
+    suscripciones: (subs || []).map((x) => ({ id: x.id, nombre: (x as J).tele_packages?.nombre, precio: Number(x.precio), dias: x.dias, estado: x.estado, proximo_cobro: x.proximo_cobro, con_receta: !!x.prescription_id, vence: x.vence })),
     videos: await videosPara([...new Set(a.consultas.filter((c) => c.estado === 'completada' || pagados.some((o) => o.consult_id === c.id)).map((c) => c.oferta).concat(pagados.map((o) => o.oferta)))], pagados.map((o) => o.package_id).filter(Boolean)),
     mensajes: mens, medicos: meds, soporte_email: s.soporte_email, verificado: a.verificado,
   };
@@ -349,7 +349,7 @@ export const paciente = async (accion: string, req: Request, b: J): Promise<J | 
     }
     case 'rechazar': { const o = await pedidoDe(a, b.pedido); await db.from('tele_orders').update({ estado: 'rechazado' }).eq('id', o.id).in('estado', ['recomendado', 'por_pagar']); return { ok: true }; }
     case 'direccion': { const o = await pedidoDe(a, b.pedido); return await direccion(o, b); }
-    case 'devolucion': { const o = await pedidoDe(a, b.pedido); await reembolsar(o, a.usuario?.id || null); return { ok: true }; }
+    case 'devolucion': { const o = await pedidoDe(a, b.pedido); exige(!esServicio(o) || (await verPedido(o, await ajustes())).puede_reembolso, 'Ya pasaron los días para pedir la devolución desde aquí. Escríbenos y te ayudamos.', 409); await reembolsar(o, a.usuario?.id || null); return { ok: true }; }
     case 'cancelar_renovacion': {
       const { data: x } = await db.from('tele_subscriptions').select('*').eq('id', uuid(b.suscripcion)).maybeSingle();
       exige(x && a.consultas.some((y) => y.id === x.consult_id), 'No encontramos esa renovación', 404); await cancelarSuscripcion(x); return { ok: true };

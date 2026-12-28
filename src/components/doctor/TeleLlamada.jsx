@@ -98,7 +98,7 @@ const TeleLlamada = () => {
   }, [consultaId, conVideo]);
 
   const accion = async (nombre, fn) => { setOcupado(nombre); try { await fn(); await cargar(); } catch (e) { toast.error(e.message); } finally { setOcupado(''); } };
-  const recomendar = (p) => accion(p.id, async () => { await tele('dr_recomendar', { consulta: consultaId, paquete: p.id }); toast.success('El paciente ya ve tu recomendación'); });
+  const recomendar = (p, confirmo) => accion(p.id, async () => { await tele('dr_recomendar', { consulta: consultaId, paquete: p.id, confirmo }); toast.success('El paciente ya ve tu recomendación'); });
 
   const terminada = async () => {
     if (terminando.current) return;
@@ -145,7 +145,7 @@ const TeleLlamada = () => {
           {(d?.pedidos || []).filter((p) => PEDIDO[p.estado]).map((p) => (
             <section key={p.id} aria-live="polite" className="bg-white rounded-xl border border-slate-200 p-4 flex items-center gap-3">
               {p.estado === 'pagado' ? <CheckCircle2 className="w-6 h-6 text-emerald-600" /> : <Clock3 className="w-6 h-6 text-amber-600" />}
-              <p className="flex-1 text-sm"><b>{p.nombre}</b> · {pesos(p.total)}<span className={`block font-semibold ${PEDIDO[p.estado][1]}`}>{PEDIDO[p.estado][0]}</span></p>
+              <p className="flex-1 text-sm"><b>{p.nombre}</b> · {pesos(p.total)}<span className={`block font-semibold ${PEDIDO[p.estado][1]}`}>{PEDIDO[p.estado][0]}</span>{p.estado === 'pagado' && p.con_planes && <span className="block text-slate-700">Envíale su plan de alimentación y su plan de ejercicio en Telesalud, Mensajes. Agenda su próxima consulta a 1 mes en la nota.</span>}</p>
             </section>
           ))}
           {activa && !pagado && <PaquetesTele paq={paq} juntos={juntos} ocupado={ocupado} onRecomendar={recomendar} />}

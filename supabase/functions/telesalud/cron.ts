@@ -2,7 +2,7 @@
 // overlapping run cannot send or charge twice.
 import { ajustes, correo, correosAdmin, db, enlacePaciente, exige, fechaDia, fechaLarga, hoyMx, J, ok, pesos, stripe, whatsappMedico } from './lib.ts';
 import { avisarSeguimiento } from './paciente.ts';
-import { articulosPaquete, correoPago, correoVisita, finalizarPago, problemaPaquete, rxValida } from './pedidos.ts';
+import { articulosPaquete, correoPago, correoVisita, esServicio, finalizarPago, problemaPaquete, rxValida } from './pedidos.ts';
 
 const P = 'https://app.apolofarmacia.com.mx';
 const paso = async (n: string, f: () => Promise<unknown>) => { try { await f(); } catch (e) { console.error(`[telesalud] cron ${n}:`, (e as Error)?.message || e); } };
@@ -30,18 +30,18 @@ const renovar = async (sub: J, s: J) => {
   const rx = sub.prescription_id ? (await db.from('prescriptions').select('*').eq('id', sub.prescription_id).single()).data : null; const p = ok(await db.from('tele_packages').select('*').eq('id', sub.package_id).single()) as J;
   if (hoyMx() > sub.vence || (sub.prescription_id && !rxValida(rx))) {
     const { data } = await db.from('tele_subscriptions').update({ estado: 'terminada' }).eq('id', sub.id).eq('estado', 'activa').select('id').maybeSingle();
-    if (data) await correo(c!.email, 'Tu renovación terminó', { titulo: 'Tu receta ya no está vigente', parrafos: ['Por eso no hicimos ningún cobro. Agenda un seguimiento con tu médico para continuar tu tratamiento.'], boton: ['Agendar seguimiento', link] }); return;
+    if (data) await correo(c!.email, 'Tu renovación terminó', { titulo: sub.prescription_id ? 'Tu receta ya no está vigente' : 'Tu renovación llegó a su fecha final', parrafos: [sub.prescription_id ? 'Por eso no hicimos ningún cobro. Agenda un seguimiento con tu médico para continuar tu tratamiento.' : 'No haremos más cobros. Agenda un seguimiento con tu médico para continuar.'], boton: ['Agendar seguimiento', link] }); return;
   }
   // No charge without the ≥5-day notice for THIS date (LFPC art. 76 Bis VIII).
   if (!sub.aviso_enviado_para || Date.parse(sub.aviso_enviado_para) !== Date.parse(sub.proximo_cobro)) return;
   const items = await articulosPaquete(p.id); const prob = problemaPaquete({ ...p, estado: 'activo' }, items);
   if (prob) { await db.from('tele_subscriptions').update({ proximo_cobro: sub.proximo_cobro }).eq('id', sub.id); await correo(await correosAdmin(s), 'Renovación detenida por existencias', { titulo: 'No se cobró una renovación', parrafos: [`${p.nombre}: ${prob}. Se intentará de nuevo cuando haya existencia.`], pie: 'Aviso interno.' }); throw new Error('sin existencia'); }
   const { data: ult } = await db.from('tele_orders').select('direccion,cp').eq('subscription_id', sub.id).not('direccion', 'is', null).order('created_at', { ascending: false }).limit(1).maybeSingle();
-  if (!ult) return;
+  if (!ult && items.length) return; // products need an address; a service package does not
   let { data: o } = await db.from('tele_orders').select('*').eq('subscription_id', sub.id).eq('tipo', 'renovacion').eq('estado', 'por_pagar').maybeSingle();
   if (!o) { const t = Number(sub.precio), lista = items.reduce((a, i) => a + Number(i.inventory.price) * i.cantidad, 0), f = lista > t ? t / lista : 1;
     o = ok(await db.from('tele_orders').insert({ org_id: sub.org_id, consult_id: sub.consult_id, customer_id: sub.customer_id, doctor_id: c!.doctor_id, oferta: p.oferta, tipo: 'renovacion', package_id: p.id, prescription_id: sub.prescription_id, subscription_id: sub.id, nombre: `${p.nombre} (renovación)`,
-      renglones: items.map((i) => ({ inventory_id: i.inventory_id, name: i.inventory.name, cantidad: i.cantidad, precio: Math.floor(Number(i.inventory.price) * f * 100) / 100, receta: i.es_receta })), subtotal: t, envio: 0, total: t, cp: ult.cp, direccion: ult.direccion, estado: 'por_pagar' }).select('*').single()); }
+      renglones: items.map((i) => ({ inventory_id: i.inventory_id, name: i.inventory.name, cantidad: i.cantidad, precio: Math.floor(Number(i.inventory.price) * f * 100) / 100, receta: i.es_receta })), subtotal: t, envio: 0, total: t, cp: ult?.cp || null, direccion: ult?.direccion || null, estado: 'por_pagar' }).select('*').single()); }
   let pi: J | null = null;
   try { pi = await stripe('POST', 'payment_intents', { amount: String(Math.round(Number(o!.total) * 100)), currency: 'mxn', customer: sub.stripe_customer_id, payment_method: sub.stripe_payment_method, 'allowed_payment_method_types[]': 'card', off_session: 'true', confirm: 'true', description: `Farmacia Apolo renovación T-${o!.folio}`, 'metadata[tele_order]': o!.id }, `tele-renov-${sub.id}-${sub.periodo}-${sub.intentos}`); }
   catch (e) { const d = (e as J).detalle; if (d?.type !== 'card_error') throw e; }
@@ -73,7 +73,7 @@ export const mantenimiento = async () => {
       const { data: d } = await db.from('profiles').select('email').eq('id', c.doctor_id).single(); if (d?.email) await correo(d.email, 'Tienes una cita por video pronto', { titulo: 'Tu cita está por empezar', parrafos: [fechaLarga(c.programada)], boton: ['Abrir mi panel', `${P}/doctor/telesalud`], pie: 'Aviso para médicos de Farmacia Apolo.' }); } });
   await paso('no llegaron', async () => { for (const c of ok(await db.from('tele_consults').select('id,appointment_id').eq('estado', 'agendada').eq('por_confirmar', false).lt('programada', iso(ahora - 3 * 36e5)).limit(50)) as J[]) ok(await db.from('appointments').update({ status: 'cancelled', cancelled_reason: 'El paciente no se conectó (telesalud)' }).eq('id', c.appointment_id).select('id')); });
   await paso('direcciones', async () => { // paid, no address after an hour: one reminder
-    for (const o of ok(await db.from('tele_orders').select('id,folio,consult_id').eq('estado', 'pagado').is('direccion', null).neq('tipo', 'laboratorio').is('aviso_pago_enviado_at', null).lt('pagado_at', iso(ahora - 36e5)).limit(30)) as J[]) {
+    for (const o of ok(await db.from('tele_orders').select('id,folio,consult_id').eq('estado', 'pagado').is('direccion', null).neq('tipo', 'laboratorio').neq('entrega', 'servicio').is('aviso_pago_enviado_at', null).lt('pagado_at', iso(ahora - 36e5)).limit(30)) as J[]) {
       const { data } = await db.from('tele_orders').update({ aviso_pago_enviado_at: iso(ahora) }).eq('id', o.id).is('aviso_pago_enviado_at', null).select('id').maybeSingle(); if (!data) continue; const { data: c } = await db.from('tele_consults').select('email').eq('id', o.consult_id).single();
       await correo(c!.email, `Falta tu dirección para el pedido T-${o.folio}`, { titulo: '¿A dónde lo enviamos?', parrafos: ['Tu pedido está listo para prepararse; solo falta tu dirección en la Ciudad de México.'], boton: ['Agregar mi dirección', await enlacePaciente(o.consult_id, 'pedidos')] }); } });
   await paso('mensajes', async () => { // unread for 5+ minutes → one email per recipient, no content
