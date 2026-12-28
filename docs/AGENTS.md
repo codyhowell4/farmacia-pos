@@ -342,6 +342,10 @@ The canonical schema is **`supabase/schemas/supabase_schema.sql`**. Additional m
 ### Customer app — Cita en Persona wait / open state (2026-11-25)
 - `public/customer-app/js/app.js` (`showInPersonConsulta`, `showLocationBooking`, `confirmInPersonBooking`): the ONLY wait shown is the live `get_queue_status` estimate. The localStorage `currentWait` (default 10, +15 per local booking) is no longer displayed or simulated. Rules (all three screens, helpers `inPersonOpenState` / `inPersonQueueState` / `fetchInPersonQueueState`): closed by store hours (location `hours` "8:00 - 22:00", America/Mexico_City, fallback 8–22) → Cerrado + "Abre hoy/mañana a las 8:00"; `doctors_on_clock = 0` → "Sin médico disponible", can't join; doctor on clock → real `estimated_wait_minutes` (0 → "Sin espera"); RPC fails / null → "No disponible", never a number, can't join. `confirmInPersonBooking` re-checks both before adding anyone. There is no "book a later time" in-person flow.
 
+### Finanzas y turnos: solo personal (2026-12-28)
+- `20261228150000_finanzas_turnos_solo_personal.sql`: `expenses`, `manual_revenue`, `shift_activity_counts`, `shift_point_events` and `shift_points_summary` need `is_org_staff()`. Comparing `org_id` alone is NOT enough: customer profiles share the pharmacy's `org_id`.
+- `close_shift` and `set_shift_activity_count` need staff; `close_all_open_shifts` needs admin. Test: `tools/sql-tests/finanzas_turnos.sql` (keeps its own begin/rollback).
+
 ### Telesalud (2026-12-28)
 - Full reference: `docs/TELESALUD.md`. All `tele_*` access goes through the `telesalud` edge function.
 - **Aviso v4** is the active `consent_texts` privacidad; same text in `consentDocs.js`, `src/lib/consentTexts.js` and `site/aviso-de-privacidad.txt`.

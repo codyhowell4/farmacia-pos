@@ -9433,7 +9433,8 @@ function renderConsulta() {
         <div style="font-size: 0.9rem; line-height: 1.45;">Agenda, entra a tu videollamada y revisa tus recetas, pedidos y mensajes.</div>
       </div>
 
-      <!-- Video Consulta -->
+      <!-- Video Consulta de pago: oculta con PAID_VIDEO_ENABLED -->
+      ${PAID_VIDEO_ENABLED ? `
       <div onclick="showVideoConsulta()" style="background: linear-gradient(135deg, #ffffff, #f3f5fd); border-radius: 18px; padding: 18px 16px; margin-bottom: 14px; cursor: pointer; box-shadow: 0 6px 20px rgba(20,27,94,0.08); display: flex; align-items: center; gap: 14px;">
         <div style="width: 56px; height: 56px; border-radius: 50%; background: #EDF1FB; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">${ICON_VIDEO}</div>
         <div style="flex: 1; min-width: 0;">
@@ -9443,6 +9444,7 @@ function renderConsulta() {
         </div>
         <div style="flex-shrink: 0;">${ICON_ARROW}</div>
       </div>
+      ` : ''}
 
       <!-- Cita en Persona -->
       <div onclick="showInPersonConsulta()" style="background: linear-gradient(135deg, #ffffff, #f2fbf6); border-radius: 18px; padding: 18px 16px; margin-bottom: 18px; cursor: pointer; box-shadow: 0 6px 20px rgba(20,27,94,0.08); display: flex; align-items: center; gap: 14px;">
@@ -9809,6 +9811,11 @@ window.showEmergencyInfo = function() {
 // ============================================
 // VIDEO CONSULTA - Telehealth Scheduling
 // ============================================
+
+// Old paid video visit. Hidden since 2026-12-28: patients use the free flow
+// (page 'telesalud'). Set to true to bring the card and booking back.
+// Video visits already booked still show and can be joined in Mis citas.
+var PAID_VIDEO_ENABLED = false;
 // Real doctors come from the get_public_doctors RPC.
 // Pricing: members with visits_remaining > 0 → free (membership_visit,
 // staff confirms later); members with 0 visits → 50% (membership_half);
@@ -9958,6 +9965,11 @@ async function callStripeCaptureConsult(body) {
 }
 
 window.showVideoConsulta = function() {
+  if (!PAID_VIDEO_ENABLED) {
+    document.querySelectorAll('.modal-overlay').forEach(m => m.remove());
+    goPage('telesalud');
+    return;
+  }
   trackPage('consulta:video');
   // Avoid stacking overlays (booking back button re-enters here)
   document.querySelectorAll('.modal-overlay').forEach(m => m.remove());

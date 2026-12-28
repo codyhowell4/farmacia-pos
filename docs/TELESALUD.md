@@ -30,6 +30,9 @@ videollamada → nota y receta firmada → paquete o carrito → pago → envío
 - Meta pixel: solo PageView y Lead, con cookies aceptadas, sin datos de salud ni en enlaces privados.
 - e.firma: la llave y la contraseña se quedan en el navegador; el servidor recibe la firma y la verifica. No se valida la cadena del SAT ni OCSP.
 
+## Videoconsulta de pago anterior
+Oculta en la app del paciente con `PAID_VIDEO_ENABLED = false` (`public/customer-app/js/app.js`); con `true` vuelve. No se borró nada: las citas por video ya agendadas se ven y se abren en Mis citas, y la cita en persona sigue igual.
+
 ## Para revisión del responsable sanitario
 1. Aviso de privacidad v4 (datos de salud, telesalud, proveedores).
 2. Consentimiento de teleconsulta, transcripción y firma electrónica.
