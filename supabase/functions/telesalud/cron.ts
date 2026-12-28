@@ -64,7 +64,9 @@ export const mantenimiento = async () => {
     for (const o of ok(await db.from('tele_orders').select('id').eq('estado', 'pagado').is('correo_pago_at', null).limit(50)) as J[]) await paso('recibo', () => correoPago(o.id));
   });
   await paso('visitas', async () => { for (const c of ok(await db.from('tele_consults').select('id').eq('estado', 'completada').is('correo_visita_at', null).lt('terminada_at', iso(ahora - 3 * 60000)).limit(50)) as J[]) await paso('visita', () => correoVisita(c.id));
-    for (const c of ok(await db.from('tele_consults').select('seguimiento_de, padre:tele_consults!seguimiento_de!inner(estado,terminada_at)').eq('estado', 'agendada').not('seguimiento_de', 'is', null).is('aviso_cita_at', null).eq('padre.estado', 'completada').lt('padre.terminada_at', iso(ahora - 3 * 60000)).limit(50)) as J[]) await paso('seguimiento', () => avisarSeguimiento(c.seguimiento_de)); });
+    // the doctor closed the page right after the note: the follow-up email still goes out
+    const seg = (ok(await db.from('tele_consults').select('seguimiento_de').eq('estado', 'agendada').not('seguimiento_de', 'is', null).is('aviso_cita_at', null).order('created_at', { ascending: false }).limit(50)) as J[]).map((c) => c.seguimiento_de);
+    if (seg.length) for (const p of ok(await db.from('tele_consults').select('id').in('id', seg).eq('estado', 'completada').lt('terminada_at', iso(ahora - 3 * 60000))) as J[]) await paso('seguimiento', () => avisarSeguimiento(p.id)); });
   await paso('recordatorios', async () => {
     const { data } = await db.from('tele_consults').update({ recordatorio_at: iso(ahora) }).eq('estado', 'agendada').eq('por_confirmar', false).is('recordatorio_at', null).gte('programada', iso(ahora)).lte('programada', iso(ahora + 60 * 60000)).select('id,email,programada,doctor_id');
     for (const c of data || []) { await correo(c.email, 'Tu consulta por video es hoy', { titulo: 'Tu consulta está por empezar', parrafos: [`Te esperamos el ${fechaLarga(c.programada)}. Puedes entrar desde 10 minutos antes.`], boton: ['Entrar a mi cita', await enlacePaciente(c.id)] });
