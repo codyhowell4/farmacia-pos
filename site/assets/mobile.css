@@ -139,6 +139,7 @@
   footer[data-section="footer"] a { display: flex; min-height: 44px; align-items: center; }
   footer[data-section="footer"] div[style*="gap: 8px"] { gap: 0 !important; }
   main p a, main span a, .m-inline-link { display: inline-flex; min-height: 44px; align-items: center; }
+  main p, main li { overflow-wrap: anywhere; }
   main label[style*="min-height: 36px"] { min-height: 44px !important; }
   main input[type="radio"] { width: 20px; height: 20px; }
 

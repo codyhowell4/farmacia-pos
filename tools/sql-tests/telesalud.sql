@@ -1,5 +1,6 @@
--- Telesalud end-to-end checks with two doctor accounts. Run INSIDE a transaction that is
--- rolled back (see docs/TELESALUD.md): it creates fake users and leaves nothing.
+-- Telesalud end-to-end checks with two doctor accounts. The begin/rollback below MUST stay:
+-- the script creates fake users, orders and stock movements and has to leave nothing.
+begin;
 create temp table t_res (n serial, prueba text, ok boolean, detalle text) on commit drop;
 grant all on t_res to authenticated; grant usage on sequence t_res_n_seq to authenticated;
 create temp table t_ids (k text primary key, v uuid) on commit drop;
@@ -143,3 +144,4 @@ insert into t_res (prueba, ok, detalle) select 'a los 3 min: ofrecer cita y avis
 do $$ begin insert into doctor_efirma (profile_id, cer_base64, key_base64) values (pg_temp.id('docA'), 'x', 'LLAVE'); insert into t_res (prueba, ok) values ('la base rechaza guardar una llave privada', false);
 exception when check_violation then insert into t_res (prueba, ok) values ('la base rechaza guardar una llave privada', true); end $$;
 select n, prueba, ok, detalle from t_res order by ok, n;
+rollback;

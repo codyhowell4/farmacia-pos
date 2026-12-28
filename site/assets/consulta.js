@@ -85,7 +85,7 @@
       D.datos = d; D.lead = (await api('lead', Object.assign({ oferta: D.oferta || null, origen: origen }, d))).lead;
       D.leadEnviado = true; if (pixel) window.fbq('track', 'Lead');
       if (window.apoloTrack) window.apoloTrack('generate_lead', { button_location: 'consulta_video' });
-      if (!D.config.activo || !D.config.hay_medicos) { pantalla('<div class="ts-tarjeta"><h2>Recibimos tus datos</h2><p>En este momento no hay médicos disponibles por video. Te escribiremos por correo o a tu celular en cuanto podamos atenderte.</p><p class="ts-nota">Si es una emergencia, llama al 911.</p><a class="ts-btn ts-claro" href="/consulta-en-sucursal">Ver consulta en sucursal</a></div>'); return; }
+      if (!D.config.activo || !D.config.hay_medicos) { pantalla('<div class="ts-tarjeta"><h2>Recibimos tus datos</h2><p>En este momento no hay médicos disponibles por video. Te escribiremos por correo o a tu celular en cuanto podamos atenderte.</p><p class="ts-nota">Si es una emergencia, llama al 911.</p><a class="ts-btn ts-claro" href="/sitio/consulta-en-sucursal">Ver consulta en sucursal</a></div>'); return; }
       if (D.oferta && oferta()) pasoPreguntas(); else pasoMotivo();
     },
     preguntas: async function (d) {

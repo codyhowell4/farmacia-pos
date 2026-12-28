@@ -5,5 +5,8 @@
 # Match the Vercel behavior: bare /customer-app -> /customer-app/
 /customer-app /customer-app/ 302
 
+# In-store consultation page lives under /sitio/ (see docs/HOSTING.md)
+/consulta-en-sucursal https://apolofarmacia.com.mx/sitio/consulta-en-sucursal 302
+
 # SPA fallback for the React staff app
 /* /index.html 200

@@ -41,4 +41,4 @@ videollamada → nota y receta firmada → paquete o carrito → pago → envío
 8. Registro sanitario y cadena de frío de los péptidos.
 
 ## Pruebas
-`tools/sql-tests/telesalud.sql` corre dentro de una transacción que se revierte.
+`tools/sql-tests/telesalud.sql` trae su propio `begin` / `rollback`; no se los quites: sin ellos deja usuarios, pedidos y ventas falsas en producción.

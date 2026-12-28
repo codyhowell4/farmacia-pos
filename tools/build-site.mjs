@@ -52,7 +52,8 @@ const PAGES = [
     styles: ['telesalud.css'], scripts: ['telesalud.js', 'consulta.js'], tele: true,
   },
   {
-    slug: 'consulta-en-sucursal', path: '/consulta-en-sucursal', priority: '0.8',
+    // Under /sitio/ because the Cloudflare zone rule sends any other unlisted path to app.
+    slug: 'consulta-en-sucursal', path: '/sitio/consulta-en-sucursal', priority: '0.8',
     title: 'Consulta médica $100 en Naucalpan | Farmacia Apolo',
     description: 'Consulta médica general de $100 con médico en sucursal en San Antonio Zomeyucan, Naucalpan. Revisa el tiempo de espera en vivo y sal con tu receta digital con QR.',
   },
@@ -377,7 +378,9 @@ ${footer.replace('<footer ', '<footer data-section="footer" ').replace('<img src
 </body>
 </html>
 `;
-    fs.writeFileSync(path.join(DIST, `${page.slug}.html`), html);
+    const out = path.join(DIST, page.path === '/' ? 'inicio.html' : `${page.path}.html`);
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, html);
     built.push(page);
   }
 

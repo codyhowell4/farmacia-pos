@@ -347,7 +347,7 @@ The canonical schema is **`supabase/schemas/supabase_schema.sql`**. Additional m
 - **Aviso v4** is the active `consent_texts` privacidad; same text in `consentDocs.js`, `src/lib/consentTexts.js` and `site/aviso-de-privacidad.txt`.
 - **Doctor isolation:** doctors read only their own patients plus waiting patients who never had a doctor (RLS). They no longer cover each other's patients.
 - **e.firma:** signing happens in the browser (`src/lib/efirma.js`); never send the .key or its password to a server.
-- The old in-store page moved from `/consulta` to `/consulta-en-sucursal`.
+- The old in-store page moved from `/consulta` to `/sitio/consulta-en-sucursal`.
 
 ## Deployment
 

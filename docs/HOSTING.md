@@ -69,6 +69,8 @@ Replace the old apex rules (`/` → `/membresias` and "other paths → app.") wi
 
 `www` must stay attached to the Pages project (or have a proxied DNS record) so rule 1 can run.
 
+The in-store consultation page is `/sitio/consulta-en-sucursal`: rule 2 only lets listed paths and `/sitio/` stay on the apex. The old `/consulta-en-sucursal` goes to app. by rule 2 and `_redirects` sends it back to the `/sitio/` page.
+
 ## Tablet check-in (`formularios.` subdomain)
 
 `formularios.apolofarmacia.com.mx` is a Pages custom domain on the same project; a Redirect Rule sends its root to `/registro/` (`public/registro/index.html`, self-contained). Staff pin the in-store tablet to that URL.
