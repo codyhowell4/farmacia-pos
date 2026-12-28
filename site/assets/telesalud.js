@@ -108,7 +108,7 @@
       if (pinta('elige:' + c.estado, '<div class="ts-tarjeta"><h2>' + (sin ? 'Nuestros médicos están ocupados' : 'Hola, ' + esc(c.nombre) + '. ¿Cuándo quieres tu consulta?') + '</h2>' +
         '<p>' + (sin ? 'Nadie pudo tomar tu consulta en este momento. Elige un horario y te esperamos con tu médico.' : 'Tu primera consulta es gratis. También te enviamos tu enlace privado por correo.') + '</p>' +
         '<button class="ts-btn" data-a="ahora">' + (sin ? 'Volver a intentar ahora' : 'Ver a un médico ahora') + '</button>' +
-        '<h3>O elige día y hora</h3><div class="ts-horarios"><p>Cargando horarios…</p></div><button class="ts-texto" data-a="cancelar">Cancelar mi consulta</button></div>')) horarios();
+        '<h3 data-elige tabindex="-1">O elige día y hora</h3><div class="ts-horarios"><p>Cargando horarios…</p></div><button class="ts-texto" data-a="cancelar">Cancelar mi consulta</button></div>')) horarios();
     }
     async function horarios() {
       var caja = cuerpo.querySelector('.ts-horarios'); if (!caja) return;
@@ -126,6 +126,11 @@
         S.dias[k].map(function (h) { return '<button type="button" data-a="hora" data-v="' + h + '">' + esc(hora(h)) + '</button>'; }).join('') + '</div><p class="ts-nota">Hora de la Ciudad de México.</p>';
     }
     function agendada(c) {
+      if (c.por_confirmar) { // no doctor yet: a request, never a way into a call
+        var paso = Date.parse(c.programada) < Date.now() + desfase;
+        pinta('solicitud:' + paso + c.programada, '<div class="ts-tarjeta"><h2>Recibimos tu solicitud</h2><p class="ts-grande">' + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) + '</p><p>' + (paso ? 'Este horario ya pasó. Si todavía no hablamos contigo, la farmacia te contactará para elegir otro.' : '<b>La farmacia te contactará para confirmar tu cita.</b> Todavía no necesitas conectarte. Cuando esté confirmada te enviaremos un correo con el enlace para entrar.') + '</p><button class="ts-texto" data-a="cancelar">Cancelar mi solicitud</button></div>');
+        return;
+      }
       pinta('agendada:' + c.puede_entrar + c.programada, '<div class="ts-tarjeta"><h2>Tu cita está lista</h2><p class="ts-grande">' + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) + '</p>' + medico(c.medico) +
         (c.puede_entrar ? '<button class="ts-btn" data-a="ahora">Avisar que ya estoy aquí</button>' : '<p>Podrás entrar 10 minutos antes desde el enlace que enviamos a tu correo.</p>') +
         '<button class="ts-texto" data-a="cancelar">Cancelar mi cita</button></div>');
@@ -242,7 +247,7 @@
       var tabs = [['citas', 'Citas'], ['recetas', 'Recetas'], ['pedidos', 'Pedidos'], ['plan', 'Mi paquete'], ['videos', 'Videos'], ['mensajes', 'Mensajes' + (nuevos ? ' (' + nuevos + ')' : '')]];
       var h = '<nav class="ts-tabs" aria-label="Mi atención">' + tabs.map(function (t) { return '<button type="button" data-a="ver" data-v="' + t[0] + '"' + (t[0] === S.vista ? ' aria-current="page"' : '') + '>' + t[1] + '</button>'; }).join('') + '</nav>';
       var c = S.e && S.e.consulta;
-      if (esVisita(c)) h += '<div class="ts-tarjeta ts-aviso"><p><b>' + (c.estado === 'agendada' ? 'Tienes una cita el ' + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) : 'Tienes una consulta abierta') + '</b></p><button class="ts-btn" data-a="consulta">Abrir mi consulta</button></div>';
+      if (esVisita(c)) h += '<div class="ts-tarjeta ts-aviso"><p><b>' + (c.estado === 'agendada' ? (c.por_confirmar ? 'Solicitaste una cita para el ' : 'Tienes una cita el ') + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) : 'Tienes una consulta abierta') + '</b></p><button class="ts-btn" data-a="consulta">Abrir mi consulta</button></div>';
       h += '<div class="ts-panel">' + ({ citas: citas, recetas: recetas, pedidos: function () { return lista(peds, 'Aquí verás tus compras y su entrega.'); }, plan: function () { return miPlan(plan); }, videos: videos, mensajes: mensajes }[S.vista] || recetas)() + '</div>';
       if (!o.enApp && p.verificado && o.appUrl) h += '<p class="ts-nota">¿Quieres ver todo desde la app de Apolo? <a href="' + esc(o.appUrl) + '#vincular=' + encodeURIComponent(o.token) + '">Guardar en mi cuenta</a></p>';
       if (p.soporte_email) h += '<p class="ts-nota">¿Necesitas ayuda? Escribe a <a href="mailto:' + esc(p.soporte_email) + '">' + esc(p.soporte_email) + '</a>.</p>';
@@ -253,7 +258,7 @@
     var vacio = function (t) { return '<div class="ts-tarjeta"><p>' + t + '</p></div>'; };
     var EST = { lista: 'Por comenzar', espera: 'En espera', sin_medico: 'Por agendar', agendada: 'Agendada', aceptada: 'En curso', completada: 'Terminada', cancelada: 'Cancelada' };
     function citas() {
-      return (S.p.consultas.length ? S.p.consultas.map(function (c) { return '<div class="ts-tarjeta ts-renglon"><div><b>' + esc(c.oferta) + '</b><p>' + esc(dia(c.fecha)) + ', ' + esc(hora(c.fecha)) + (c.medico ? '<br>' + esc(c.medico) : '') + '</p></div><span>' + (EST[c.estado] || '') + '</span></div>'; }).join('') : vacio('Todavía no tienes citas.')) + '<a class="ts-btn ts-claro" href="https://apolofarmacia.com.mx/consulta?nueva=1">Agendar otra consulta</a>';
+      return (S.p.consultas.length ? S.p.consultas.map(function (c) { return '<div class="ts-tarjeta ts-renglon"><div><b>' + esc(c.oferta) + '</b><p>' + esc(dia(c.fecha)) + ', ' + esc(hora(c.fecha)) + (c.medico ? '<br>' + esc(c.medico) : '') + '</p></div><span>' + (c.por_confirmar ? 'Por confirmar' : EST[c.estado] || '') + '</span></div>'; }).join('') : vacio('Todavía no tienes citas.')) + '<a class="ts-btn ts-claro" href="https://apolofarmacia.com.mx/consulta?nueva=1">Agendar otra consulta</a>';
     }
     function recetas() {
       if (!S.p.recetas.length) return vacio(S.recien || (S.e && S.e.consulta && S.e.consulta.estado === 'completada') ? '<b>Tu consulta terminó.</b> Si tu médico te recetó, tu receta aparecerá aquí en cuanto la firme y te llegará por correo.' : 'Aquí verás tus recetas firmadas.');
@@ -295,9 +300,15 @@
 
     // ── Events ──────────────────────────────────────────────
     var A = {
-      ahora: async function () { try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) { /* optional */ } await api('ver_medico'); S.vista = ''; S.pantalla = ''; await ciclo(); },
+      ahora: async function () { try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) { /* optional */ } var r = await api('ver_medico');
+        if (r.elige_hora) { // no-doctor mode: straight to the time picker
+          var t = cuerpo.querySelector('[data-elige]'); if (!t) return;
+          t.textContent = 'Elige tu horario'; if (!cuerpo.querySelector('.ts-cita')) t.insertAdjacentHTML('afterend', '<p class="ts-ok ts-cita" role="status">Por ahora atendemos con cita. Elige el horario que mejor te quede y te contactamos para confirmarlo.</p>');
+          t.scrollIntoView({ block: 'start', behavior: 'smooth' }); t.focus({ preventScroll: true }); return;
+        }
+        S.vista = ''; S.pantalla = ''; await ciclo(); },
       dia: function (b) { verDia(b.dataset.v); }, consulta: function () { S.vista = ''; S.pantalla = ''; dibujar(); repetir(3000); },
-      hora: async function (b) { if (!confirm('¿Agendar el ' + dia(b.dataset.v) + ' a las ' + hora(b.dataset.v) + '?')) return; try { await api('agendar', { inicio: b.dataset.v }); S.pantalla = ''; await ciclo(); } catch (e) { horarios(); throw e; } },
+      hora: async function (b) { if (!confirm('¿Agendar el ' + dia(b.dataset.v) + ' a las ' + hora(b.dataset.v) + '?')) return; try { await api('agendar', { inicio: b.dataset.v }); S.pantalla = ''; await ciclo(); window.scrollTo(0, 0); } catch (e) { horarios(); throw e; } },
       cancelar: async function () { if (!confirm('¿Seguro que quieres cancelar?')) return; await api('cancelar'); S.vista = 'citas'; S.pantalla = ''; await ciclo(); },
       entrar: async function () {
         var v = await api('video'); S.enLlamada = true; S.firma = null; S.ofrecido = null; S.pago = {}; hoja.hidden = true; S.pantalla = 'llamada';

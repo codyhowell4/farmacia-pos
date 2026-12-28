@@ -243,6 +243,9 @@ export const correosAdmin = async (s: J): Promise<string[]> => {
   return (data || []).map((x) => x.email).filter(Boolean);
 };
 
+// Every active admin plus the support address.
+export const todosAdmins = async (s: J): Promise<string[]> => [...new Set([s.soporte_email, ...await correosAdmin({ ...s, soporte_email: null })].filter(Boolean).map((x) => String(x).toLowerCase()))];
+
 // WhatsApp Business Cloud API. OFF unless the setting is on AND both secrets
 // exist. Outside the 24 h window Meta only delivers approved templates, so
 // this sends the template WHATSAPP_TEMPLATE_MEDICO (no variables, no health data).

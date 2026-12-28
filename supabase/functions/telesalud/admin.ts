@@ -1,5 +1,6 @@
 // Admin panel and packers.
-import { ajustes, b64u, conRol, correo, correoValido, db, enlacePaciente, exige, fechaLarga, hoyMx, J, lunesDe, ok, secretos, sha256, sumaDias, txt, uuid } from './lib.ts';
+import { ajustes, b64u, conRol, correo, correoValido, db, enlacePaciente, exige, Falla, fechaLarga, hoyMx, J, lunesDe, ok, secretos, sha256, sumaDias, txt, uuid } from './lib.ts';
+import { avisarCita, cancelar, fijarHora, horarios } from './paciente.ts';
 import { articulosPaquete, cancelarSuscripcion, problemaPaquete, reembolsar } from './pedidos.ts';
 
 const P = 'https://app.apolofarmacia.com.mx';
@@ -93,11 +94,25 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
   switch (accion) {
     case 'ad_consultas': {
       const [cs, ls, ms, fa] = await Promise.all([
-        db.from('tele_consults').select('id,estado,oferta,created_at,en_cola_desde,programada,aceptada_at,terminada_at,customer_id,doctor_id,telefono,email,customers(full_name),profiles!tele_consults_doctor_id_fkey(full_name)').order('created_at', { ascending: false }).limit(200),
+        db.from('tele_consults').select('id,estado,oferta,created_at,en_cola_desde,programada,aceptada_at,terminada_at,customer_id,doctor_id,telefono,email,por_confirmar,toco_ahora_at,es_prueba,adicionales,lead_id,customers(full_name),profiles!tele_consults_doctor_id_fkey(full_name)').order('created_at', { ascending: false }).limit(200),
         db.from('tele_leads').select('*').order('created_at', { ascending: false }).limit(200), db.from('tele_messages').select('id', { count: 'exact', head: true }).eq('hilo', 'soporte').eq('de', 'paciente').is('leido_at', null),
         db.from('tele_invoices').select('*, tele_orders(folio,total)').order('created_at', { ascending: false }).limit(100)]);
       const l = ok(cs) as J[]; const con = new Set(l.map((c) => c.email));
       return { consultas: l.map((c) => ({ ...c, paciente: c.customers?.full_name, medico: c.profiles?.full_name, customers: undefined, profiles: undefined })), contactos: (ok(ls) as J[]).map((x) => ({ ...x, inicio_consulta: con.has(x.email) })), facturas: ok(fa), mensajes_nuevos: ms.count || 0 }; }
+    case 'ad_embudo': { const dias = b.dias ? num(b.dias, 1, 365, 'Revisa el periodo') : 0; return { filas: ok(await db.rpc('tele_embudo', { p_org: u.org_id, p_desde: dias ? new Date(Date.now() - dias * 864e5).toISOString() : null })) }; }
+    case 'ad_prueba': { // test entries stay on file but leave the counts
+      const es_prueba = b.es_prueba === true; let lead = b.lead ? uuid(b.lead) : null;
+      if (b.consulta) { const c = ok(await db.from('tele_consults').update({ es_prueba }).eq('id', uuid(b.consulta)).select('lead_id').single()) as J; lead = c.lead_id; }
+      if (lead) { ok(await db.from('tele_leads').update({ es_prueba }).eq('id', lead).select('id')); ok(await db.from('tele_consults').update({ es_prueba }).eq('lead_id', lead).select('id')); }
+      return { ok: true }; }
+    case 'ad_horarios': case 'ad_cita_mover': case 'ad_cita_cancelar': {
+      const c = ok(await db.from('tele_consults').select('*').eq('id', uuid(b.consulta)).single()) as J; exige(c.estado === 'agendada', 'Esa cita ya cambió. Actualiza la lista.', 409);
+      if (accion === 'ad_horarios') return await horarios(c);
+      if (accion === 'ad_cita_mover') { await fijarHora(c, b.inicio); await avisarCita(c.id, 'movida'); return { ok: true }; }
+      await cancelar(c, 'Cancelada por la farmacia (telesalud)'); const cuando = `${fechaLarga(c.programada)} (hora de la Ciudad de México)`;
+      await correo(c.email, 'Tu cita por video fue cancelada', { titulo: 'Cancelamos tu cita', parrafos: [`Tu cita del ${cuando} ya no se llevará a cabo.`, 'Puedes pedir otro horario cuando quieras.'], boton: ['Elegir otro horario', 'https://apolofarmacia.com.mx/consulta?nueva=1'], pie: 'Aviso de tu cita.' });
+      if (c.doctor_id) { const { data: p } = await db.from('profiles').select('email').eq('id', c.doctor_id).single(); if (p?.email) await correo(p.email, 'Se canceló una cita por video', { titulo: 'Se canceló una cita', parrafos: [`${cuando}.`], boton: ['Abrir mi panel', `${P}/doctor/telesalud`], pie: 'Aviso para médicos de Farmacia Apolo.' }); }
+      return { ok: true }; }
     case 'ad_medicos': return await medicos();
     case 'ad_invitar': { const t = b64u(crypto.getRandomValues(new Uint8Array(24))); const s = await ajustes(); const email = b.email ? correoValido(b.email) : null; const url = `${P}/registro-medico#i=${t}`;
       ok(await db.from('tele_invites').insert({ org_id: s.org_id, token_hash: await sha256(t), nombre: txt(b.nombre, 120) || null, email, created_by: u.id, expires_at: new Date(Date.now() + 7 * 864e5).toISOString() }).select('id').single());
@@ -117,8 +132,14 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
       return { ok: true }; }
     case 'ad_asignar': {
       const cli = uuid(b.paciente), doc = uuid(b.medico); const { data: t } = await db.from('profiles').select('id').eq('id', doc).eq('role', 'doctor').is('deactivated_at', null).maybeSingle(); exige(t, 'Elige un médico activo');
+      const { data: pend } = await db.from('tele_consults').select('id').eq('customer_id', cli).eq('estado', 'agendada').eq('por_confirmar', true).gt('programada', ya);
+      for (const c of pend || []) { // requests without a doctor become confirmed visits
+        const { error } = await db.rpc('tele_confirmar_cita', { p_consult: c.id, p_doctor: doc });
+        if (error) throw new Falla(/MEDICO_NO_APROBADO/.test(error.message) ? 'Primero aprueba a este médico en la pestaña Médicos.' : /MEDICO_OCUPADO/.test(error.message) ? 'Ese médico ya tiene una cita a esa hora. Mueve la cita o elige otro.' : 'No pudimos confirmar la cita. Actualiza la lista.', 409);
+        await avisarCita(c.id, 'confirmada');
+      }
       ok(await db.from('patient_assignments').upsert({ customer_id: cli, doctor_id: doc, assigned_by: u.id }).select('customer_id'));
-      const { data: ag } = await db.from('tele_consults').select('id,appointment_id').eq('customer_id', cli).eq('estado', 'agendada'); // move booked visits too
+      const { data: ag } = await db.from('tele_consults').select('id,appointment_id').eq('customer_id', cli).eq('estado', 'agendada').eq('por_confirmar', false); // move booked visits too
       for (const c of ag || []) { ok(await db.from('appointments').update({ doctor_id: doc }).eq('id', c.appointment_id).select('id')); await db.from('tele_consults').update({ doctor_id: doc }).eq('id', c.id); }
       return { ok: true }; }
     case 'ad_paquetes': return await paquetes();
@@ -155,9 +176,11 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
     case 'ad_ajustes': return { ajustes: await ajustes(), servicios: secretos() };
     case 'ad_ajustes_guardar': {
       const c: J = { updated_at: ya }; const s = await ajustes();
-      for (const k of ['activo', 'menores_habilitado', 'transcripcion_habilitada', 'whatsapp_habilitado', 'antibioticos_en_linea', 'renovacion_habilitada', 'comisiones_habilitadas']) if (typeof b[k] === 'boolean') c[k] = b[k];
+      for (const k of ['activo', 'menores_habilitado', 'transcripcion_habilitada', 'whatsapp_habilitado', 'antibioticos_en_linea', 'renovacion_habilitada', 'comisiones_habilitadas', 'modo_sin_medico']) if (typeof b[k] === 'boolean') c[k] = b[k];
       if (b.pago_consulta !== undefined) c.pago_consulta = num(b.pago_consulta, 0, 5000, 'Revisa el pago por consulta'); if (b.comision_pct !== undefined) c.comision_pct = num(b.comision_pct, 0, 100, 'Revisa la comisión');
       if (b.envio !== undefined) c.envio = num(b.envio, 0, 1000, 'Revisa el envío'); if (b.envio_gratis_desde !== undefined) c.envio_gratis_desde = num(b.envio_gratis_desde, 0, 100000, 'Revisa el envío gratis');
+      for (const [k, min, max] of [['sin_medico_desde', 0, 23], ['sin_medico_hasta', 1, 24], ['sin_medico_dias', 1, 14]] as [string, number, number][]) if (b[k] !== undefined) { c[k] = num(b[k], min, max, 'Revisa el horario de citas sin médico'); exige(Number.isInteger(c[k]), 'Usa horas completas'); }
+      exige((c.sin_medico_desde ?? s.sin_medico_desde) < (c.sin_medico_hasta ?? s.sin_medico_hasta), 'La hora de inicio debe ser menor que la de cierre');
       if (b.soporte_email !== undefined) c.soporte_email = b.soporte_email ? correoValido(b.soporte_email) : null;
       if (b.meta_pixel_id !== undefined) { const p = String(b.meta_pixel_id || '').trim(); exige(!p || /^\d{10,20}$/.test(p), 'El ID del píxel solo lleva números'); c.meta_pixel_id = p || null; }
       if (b.revision && /^[a-z_]{3,40}$/.test(b.revision.clave)) c.revision_sanitaria = { ...s.revision_sanitaria, [b.revision.clave]: b.revision.listo ? { listo: true, por: u.full_name, fecha: ya } : null };

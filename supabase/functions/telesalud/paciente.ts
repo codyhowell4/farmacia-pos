@@ -1,7 +1,7 @@
 // Patient side: public booking page (token) and customer app (JWT).
 import {
   ajustes, Alcance, alcance, correo, correosAdmin, correoValido, db, edad, enlacePaciente, enLlamada, exige, Falla, fechaLarga, hacerToken,
-  hoyMx, ipDe, J, limite, ok, pase, plano, sala, sha256, stripe, telValido, txt, usuario, uuid,
+  hoyMx, ipDe, J, limite, ok, pase, plano, sala, sha256, stripe, telValido, todosAdmins, txt, usuario, uuid,
 } from './lib.ts';
 import QRCode from 'npm:qrcode@1.5.4';
 import { cancelarSuscripcion, correoPago, correoVisita, envioPara, finalizarPago, prepararPago, recetasDe, reembolsar, rxValida, verPedido, vigencia } from './pedidos.ts';
@@ -25,7 +25,7 @@ const config = async () => {
     db.from('tele_doctors').select('profile_id').eq('estado', 'aprobado').eq('en_linea', true).gte('last_seen', new Date(Date.now() - 150000).toISOString()).limit(1),
   ]);
   return {
-    activo: s.activo, hay_medicos: (count || 0) > 0, medico_en_linea: (online.data || []).length > 0,
+    activo: s.activo, hay_medicos: (count || 0) > 0 || s.modo_sin_medico /* the page then runs the full flow */, medico_en_linea: (online.data || []).length > 0,
     ofertas: (ok(of) as J[]).map((o) => ({ ...o, preguntas: [] /* pages cached before the symptom screen was removed */, permite_menores: o.permite_menores && s.menores_habilitado })),
     consentimientos: ok(tx), meta_pixel_id: s.meta_pixel_id, soporte_email: s.soporte_email,
   };
@@ -41,7 +41,7 @@ const lead = async (req: Request, b: J) => {
   const { data: of } = b.oferta ? await db.from('tele_offers').select('slug').eq('slug', txt(b.oferta, 30)).maybeSingle() : { data: null };
   const l = ok(await db.from('tele_leads').insert({ org_id: s.org_id, nombre, telefono, email, oferta: of?.slug || null, origen: o }).select('id').single()) as J;
   const { count } = await db.from('tele_doctors').select('profile_id', { count: 'exact', head: true }).eq('estado', 'aprobado');
-  if (!count || !s.activo) {
+  if (!s.activo || (!count && !s.modo_sin_medico)) { // in no-doctor mode the admins hear about each booking instead
     await correo(await correosAdmin(s), 'Nueva persona interesada en consulta por video', { titulo: 'Alguien dejó sus datos', parrafos: ['Todavía no hay médicos aprobados en telesalud, así que hay que contactarle.', `${nombre} · ${telefono} · ${email}`], boton: ['Abrir Telesalud', 'https://app.apolofarmacia.com.mx/admin/telesalud'], pie: 'Aviso interno.' });
   }
   return { lead: l.id };
@@ -104,7 +104,8 @@ const iniciar = async (req: Request, b: J) => {
     id, org_id: s.org_id, token_hash: await sha256(token), lead_id: leadId, oferta: of.slug, customer_id: cli.id, email, telefono, ubicacion,
     adicionales, motivo: txt(b.motivo, 500) || null, es_menor: menor, consentimiento_transcripcion: tipos.includes('transcripcion'), paciente_visto_at: new Date().toISOString(),
   }).select('*').single()) as J;
-  await correo(email, 'Tu enlace para la consulta', { titulo: `Hola, ${nombrePila(nombre)}`, parrafos: ['Este es tu enlace privado para volver a tu consulta, ver tu receta, tus pedidos y escribirle a tu médico.', 'Guárdalo: lo vas a necesitar.'], boton: ['Abrir mi consulta', await enlacePaciente(c.id)] });
+  if (s.modo_sin_medico) await correo(email, 'Tu enlace privado de Farmacia Apolo', { titulo: `Hola, ${nombrePila(nombre)}`, parrafos: ['Con este enlace privado puedes elegir el horario de tu consulta por video, ver tu solicitud o cancelarla.', 'La farmacia te contactará para confirmar tu cita. Guarda este correo.'], boton: ['Ver mi solicitud', await enlacePaciente(c.id)] });
+  else await correo(email, 'Tu enlace para la consulta', { titulo: `Hola, ${nombrePila(nombre)}`, parrafos: ['Este es tu enlace privado para volver a tu consulta, ver tu receta, tus pedidos y escribirle a tu médico.', 'Guárdalo: lo vas a necesitar.'], boton: ['Abrir mi consulta', await enlacePaciente(c.id)] });
   return { t: token, estado: c.estado };
 };
 
@@ -128,8 +129,8 @@ const estado = async (a: Alcance) => {
     ahora: new Date().toISOString(),
     consulta: {
       id: c.id, estado: c.estado, oferta: c.oferta, oferta_nombre: of?.nombre, consejos: of?.consejos || [], nombre: nombrePila(cli?.full_name || ''), medico: med,
-      programada: c.programada, en_cola_desde: c.en_cola_desde, aceptada_at: c.aceptada_at, medicos_avisados: count || 0,
-      puede_entrar: c.estado === 'aceptada' || (c.estado === 'agendada' && Date.parse(c.programada) - Date.now() < 10 * 60000), transcripcion: c.consentimiento_transcripcion,
+      programada: c.programada, por_confirmar: c.estado === 'agendada' && c.por_confirmar, en_cola_desde: c.en_cola_desde, aceptada_at: c.aceptada_at, medicos_avisados: count || 0,
+      puede_entrar: c.estado === 'aceptada' || (c.estado === 'agendada' && !c.por_confirmar && Date.parse(c.programada) - Date.now() < 10 * 60000), transcripcion: c.consentimiento_transcripcion,
     },
     en_llamada: juntos, pedido: ped && !oculto ? await verPedido(ped, s) : null, receta_lista: rxs.length > 0, verificado: a.verificado,
   };
@@ -139,6 +140,9 @@ const verMedico = async (a: Alcance) => {
   const c = a.actual;
   if (['espera', 'aceptada'].includes(c.estado)) return { estado: c.estado };
   exige(['lista', 'sin_medico', 'agendada'].includes(c.estado), 'Esta consulta ya terminó.', 409);
+  exige(!(c.estado === 'agendada' && c.por_confirmar), 'La farmacia te contactará para confirmar tu cita. Todavía no hay videollamada.', 409);
+  if (!c.toco_ahora_at && c.estado !== 'agendada') await db.from('tele_consults').update({ toco_ahora_at: new Date().toISOString() }).eq('id', c.id).is('toco_ahora_at', null);
+  if (c.estado !== 'agendada' && (await ajustes()).modo_sin_medico) return { estado: c.estado, elige_hora: true }; // no waiting room: nobody would answer
   if (c.estado === 'agendada') exige(Date.parse(c.programada) - Date.now() < 10 * 60000, 'Podrás entrar 10 minutos antes de tu cita.', 409);
   await db.from('tele_alerts').delete().eq('consult_id', c.id);
   const ya = new Date().toISOString();
@@ -147,27 +151,52 @@ const verMedico = async (a: Alcance) => {
   return { estado: 'espera' };
 };
 
-const horarios = async (c: J) => {
+// Bookings without a doctor yet (settings: modo_sin_medico). `sinMedico` says which kind this visit gets.
+const sinMedico = async (c: J) => c.estado === 'agendada' ? c.por_confirmar === true : (await ajustes()).modo_sin_medico === true;
+export const horarios = async (c: J) => {
+  if (await sinMedico(c)) return { horarios: (ok(await db.rpc('tele_slots_sin_medico', { p_org: c.org_id })) as J[]).map((x) => new Date(x.inicio).toISOString()) };
   const sl = ok(await db.rpc('tele_slots_medico', { p_desde: hoyMx(), p_dias: 14 }).limit(5000)) as J[];
   const docs = [...new Set(sl.map((x) => x.doctor_id))]; const puede = new Set<string>();
   await Promise.all(docs.map(async (d) => { if ((await db.rpc('tele_puede_tomar', { p_consult: c.id, p_doctor: d })).data) puede.add(d); }));
   return { horarios: [...new Set(sl.filter((x) => puede.has(x.doctor_id)).map((x) => new Date(x.inicio).toISOString()))].sort() };
 };
-const agendar = async (c: J, b: J) => {
-  const inicio = new Date(String(b.inicio)); exige(!Number.isNaN(inicio.getTime()), 'Elige un horario');
-  const { error } = await db.rpc('tele_agendar', { p_consult: c.id, p_inicio: inicio.toISOString() });
-  if (error) throw new Falla(/HORARIO_OCUPADO/.test(error.message) ? 'Ese horario se acaba de ocupar. Elige otro.' : 'No pudimos agendar. Actualiza la página e intenta de nuevo.', 409);
-  const n = ok(await db.from('tele_consults').select('*').eq('id', c.id).single()) as J;
-  const [{ data: d }, link] = await Promise.all([db.from('profiles').select('full_name,email').eq('id', n.doctor_id).single(), enlacePaciente(c.id)]);
+const telVisible = (t: string) => t.replace(/^(\d{2})(\d{4})(\d{4})$/, '$1 $2 $3');
+// Tells the patient (and the doctor, when there is one) about a booked, moved or confirmed time.
+export const avisarCita = async (id: string, tipo: 'nueva' | 'movida' | 'confirmada') => {
+  const n = ok(await db.from('tele_consults').select('*').eq('id', id).single()) as J; const cuando = `${fechaLarga(n.programada)} (hora de la Ciudad de México)`; const link = await enlacePaciente(id);
+  if (n.por_confirmar) {
+    await correo(n.email, tipo === 'movida' ? 'Cambiamos el horario de tu solicitud' : 'Recibimos tu solicitud de cita', { titulo: tipo === 'movida' ? 'Tu solicitud tiene nuevo horario' : 'Recibimos tu solicitud', parrafos: [`Horario solicitado: ${cuando}.`, `Todavía no es una cita confirmada. La farmacia te contactará al ${telVisible(n.telefono)} o por correo para confirmarla.`, 'No necesitas conectarte hasta que te confirmemos.'], boton: ['Ver o cancelar mi solicitud', link] });
+    return n;
+  }
+  const { data: d } = await db.from('profiles').select('full_name,email').eq('id', n.doctor_id).single();
   await Promise.all([
-    correo(n.email, 'Tu consulta por video está agendada', { titulo: 'Tu cita quedó lista', parrafos: [`Te esperamos el ${fechaLarga(n.programada)} (hora de la Ciudad de México) con ${d?.full_name}.`, 'Abre este enlace unos minutos antes, con buena luz y tu cámara y micrófono activados.'], boton: ['Entrar a mi cita', link] }),
-    d?.email ? correo(d.email, 'Nueva cita por video', { titulo: 'Tienes una nueva cita por video', parrafos: [`${fechaLarga(n.programada)} (hora de la Ciudad de México).`], boton: ['Abrir mi panel', 'https://app.apolofarmacia.com.mx/doctor/telesalud'], pie: 'Aviso para médicos de Farmacia Apolo.' }) : null,
+    correo(n.email, { nueva: 'Tu consulta por video está agendada', movida: 'Tu consulta por video cambió de horario', confirmada: 'Tu consulta por video está confirmada' }[tipo], { titulo: { nueva: 'Tu cita quedó lista', movida: 'Tu cita tiene nuevo horario', confirmada: 'Tu cita está confirmada' }[tipo], parrafos: [`Te esperamos el ${cuando} con ${d?.full_name}.`, 'Abre este enlace unos minutos antes, con buena luz y tu cámara y micrófono activados.'], boton: ['Entrar a mi cita', link] }),
+    d?.email ? correo(d.email, tipo === 'movida' ? 'Cambió una cita por video' : 'Nueva cita por video', { titulo: tipo === 'movida' ? 'Una cita por video cambió de horario' : 'Tienes una nueva cita por video', parrafos: [`${cuando}.`], boton: ['Abrir mi panel', 'https://app.apolofarmacia.com.mx/doctor/telesalud'], pie: 'Aviso para médicos de Farmacia Apolo.' }) : null,
   ]);
-  return { programada: n.programada, medico: await medicoPublico(n.doctor_id) };
+  return n;
 };
-const cancelar = async (c: J) => {
+// Internal email so someone can call the patient. Reason included at the owner's request (2026-12-28).
+const avisarAdmins = async (n: J) => {
+  const [s, { data: cli }, { data: ofs }] = await Promise.all([ajustes(), db.from('customers').select('full_name').eq('id', n.customer_id).single(), db.from('tele_offers').select('slug,nombre')]);
+  const nom = (x: string) => (ofs || []).find((o) => o.slug === x)?.nombre || x;
+  await correo(await todosAdmins(s), `${n.es_prueba ? '[Prueba] ' : ''}Nueva cita de telesalud${n.por_confirmar ? ' por confirmar' : ''}`, { titulo: n.por_confirmar ? 'Hay que llamar para confirmar una cita' : 'Un paciente agendó una cita por video', parrafos: [
+    `Nombre: ${cli?.full_name || ''}`, `Teléfono: ${telVisible(n.telefono)}`, `Horario: ${fechaLarga(n.programada)} (hora de la Ciudad de México)`, `Motivo: ${[n.oferta, ...(n.adicionales || [])].map(nom).join(', ')}`,
+    n.por_confirmar ? 'Todavía no tiene médico asignado. El paciente sabe que la farmacia lo contactará para confirmar.' : 'Ya tiene médico asignado y recibió su confirmación.'], boton: ['Ver, mover o cancelar', 'https://app.apolofarmacia.com.mx/admin/telesalud'], pie: 'Aviso interno con datos de salud. No lo reenvíes.' });
+};
+export const fijarHora = async (c: J, hora: unknown) => {
+  const inicio = new Date(String(hora)); exige(!Number.isNaN(inicio.getTime()), 'Elige un horario');
+  const { error } = await db.rpc(await sinMedico(c) ? 'tele_agendar_sin_medico' : 'tele_agendar', { p_consult: c.id, p_inicio: inicio.toISOString() });
+  if (error) throw new Falla(/HORARIO_OCUPADO/.test(error.message) ? 'Ese horario se acaba de ocupar. Elige otro.' : 'No pudimos agendar. Actualiza la página e intenta de nuevo.', 409);
+};
+const agendar = async (c: J, b: J) => {
+  await fijarHora(c, b.inicio);
+  await db.from('tele_consults').update({ agendo_at: new Date().toISOString() }).eq('id', c.id).is('agendo_at', null);
+  const n = await avisarCita(c.id, 'nueva'); await avisarAdmins(n);
+  return { programada: n.programada, por_confirmar: n.por_confirmar, medico: await medicoPublico(n.doctor_id) };
+};
+export const cancelar = async (c: J, motivo = 'Cancelada por el paciente (telesalud)') => {
   exige(['lista', 'espera', 'sin_medico', 'agendada'].includes(c.estado), 'Esta consulta ya no se puede cancelar.', 409);
-  if (c.appointment_id) ok(await db.from('appointments').update({ status: 'cancelled', cancelled_reason: 'Cancelada por el paciente (telesalud)' }).eq('id', c.appointment_id).select('id'));
+  if (c.appointment_id) ok(await db.from('appointments').update({ status: 'cancelled', cancelled_reason: motivo }).eq('id', c.appointment_id).select('id'));
   ok(await db.from('tele_consults').update({ estado: 'cancelada', terminada_at: new Date().toISOString(), aviso_admin_pendiente: false }).eq('id', c.id).in('estado', ['lista', 'espera', 'sin_medico', 'agendada', 'cancelada']).select('id'));
   await db.from('tele_alerts').update({ estado: 'cerrada' }).eq('consult_id', c.id).eq('estado', 'sonando');
   return { ok: true };
@@ -274,7 +303,7 @@ const portal = async (a: Alcance) => {
   const pagados = (peds || []).filter((o) => o.estado === 'pagado');
   const nom = (sl: string) => (ofs || []).find((o) => o.slug === sl)?.nombre || '';
   return {
-    consultas: a.consultas.map((c) => ({ id: c.id, estado: c.estado, oferta: nom(c.oferta), fecha: c.programada || c.aceptada_at || c.created_at, medico: (meds as J[]).find((m) => m.id === c.doctor_id)?.nombre || null })),
+    consultas: a.consultas.map((c) => ({ id: c.id, estado: c.estado, oferta: nom(c.oferta), por_confirmar: c.estado === 'agendada' && c.por_confirmar, fecha: c.programada || c.aceptada_at || c.created_at, medico: (meds as J[]).find((m) => m.id === c.doctor_id)?.nombre || null })),
     recetas: rxs.map((r) => ({ id: r.id, consulta: a.consultas.find((c) => c.appointment_id === r.appointment_id)?.id || null, folio: r.prescription_number, fecha: r.prescription_date, medico: r.doctor_name, vence: vigencia(r), vigente: rxValida(r), medicamentos: (r.medications || []).map((m: J) => m.medication) })),
     pedidos: await Promise.all([...(peds || []).filter((o) => !(ofrecido(o) && enCurso.has(o.consult_id))), ...canc].map((o) => verPedido(o, s))),
     suscripciones: (subs || []).map((x) => ({ id: x.id, nombre: (x as J).tele_packages?.nombre, precio: Number(x.precio), dias: x.dias, estado: x.estado, proximo_cobro: x.proximo_cobro, vence: x.vence })),
