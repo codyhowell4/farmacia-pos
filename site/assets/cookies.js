@@ -73,7 +73,7 @@
     banner.setAttribute('aria-label', 'Aviso de cookies');
     banner.setAttribute('data-section', 'cookies');
     banner.innerHTML =
-      '<p>' + (document.body.getAttribute('data-page') === 'consulta' ? 'Usamos cookies propias, de Google Analytics y de Meta para medir el sitio y los anuncios. ' : 'Usamos cookies propias, de Google Analytics y, en la página de consulta, de Meta para medir el uso del sitio y los anuncios. Consulta nuestro ') + '<a href="/aviso-de-privacidad#sitio-web" data-track-skip>Aviso de privacidad</a>.</p>' +
+      '<p>' + (document.body.getAttribute('data-page') === 'consulta' ? 'Medimos el sitio y los anuncios con cookies propias, Google Analytics y Meta, salvo que toques «Rechazar». ' : 'Usamos cookies propias, de Google Analytics y, en la página de consulta, de Meta para medir el uso del sitio y los anuncios, salvo que toques «Rechazar». Consulta nuestro ') + '<a href="/aviso-de-privacidad#sitio-web" data-track-skip>Aviso de privacidad</a>.</p>' +
       '<div class="ck-actions"><button type="button" class="ck-reject" data-track-skip>Rechazar</button>' +
       '<button type="button" class="ck-accept" data-track-label="cookies_aceptar">Aceptar</button></div>';
     banner.querySelector('.ck-reject').addEventListener('click', function () { choose('rejected'); });

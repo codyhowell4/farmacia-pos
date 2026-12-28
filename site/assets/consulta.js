@@ -2,8 +2,8 @@
 // contact, which already saves the request; then patient data and consents, and
 // the shared patient portal (telesalud.js). Clicks and steps: medida.js (own).
 // PRIVACY: nothing typed or chosen here is ever sent to Google or Meta. The
-// Meta pixel only reports PageView and Lead, with cookies accepted, and never
-// on a private link. Meta's script (fbevents.js) is NOT loaded: see meta().
+// Meta pixel only reports PageView and Lead, unless cookies were rejected, and
+// never on a private link. Meta's script (fbevents.js) is NOT loaded.
 (function () {
   'use strict';
   var C = window.APOLO_TELE, T = window.ApoloTele, M = window.ApoloMide, esc = T.esc, caja = document.getElementById('telesalud');
@@ -43,23 +43,11 @@
   M.iniciar({ campana: origen.utm_campaign, contenido: origen.utm_content, prueba: prueba, enlace: privado });
 
   // ── Meta pixel ────────────────────────────────────────────
-  // Plain image request with fixed values instead of fbevents.js. That script
-  // takes its behaviour from Events Manager (automatic button events, form
-  // matching, page metadata, referrer), which this page cannot control, and
-  // it would run next to a health form. The CSP in public/_headers blocks it.
-  // Do not add parameters here: Meta only learns "a visit" or "a contact".
-  var pixel = '';
-  function meta(evento) {
-    var img = new Image(); img.referrerPolicy = 'no-referrer';
-    img.src = 'https://www.facebook.com/tr?id=' + pixel + '&ev=' + evento + '&dl=' + encodeURIComponent('https://apolofarmacia.com.mx/consulta') + '&noscript=1';
-  }
-  function cargarPixel() {
-    var ok = false; try { ok = localStorage.getItem('apolo_cookies') === 'accepted'; } catch (e) { /* noop */ }
-    var id = String((D.inicio && D.inicio.meta_pixel_id) || '');
-    if (pixel || !ok || !/^\d{10,20}$/.test(id) || privado) return;
-    pixel = id; meta('PageView'); if (D.leadEnviado) meta('Lead');
-  }
-  document.addEventListener('apolo-cookies', cargarPixel);
+  // PageView goes out from the inline script at the top of the page (PRIMERO in
+  // tools/build-site.mjs), which also defines APOLO_META. It is an image with
+  // fixed values, not fbevents.js: that script takes its behaviour from Events
+  // Manager and would run next to a health form. The CSP blocks it.
+  // Runs unless «Rechazar». Do not add parameters: Meta only learns "a visit" or "a contact".
 
   var vivo = null;
   function portal(t, v) {
@@ -109,7 +97,6 @@
       caja.querySelector('.ts-horarios').innerHTML = '<p>No pudimos cargar los horarios. Revisa tu internet e intenta de nuevo.</p><button type="button" class="ts-btn" data-reintentar data-ev="reintentar">Intentar de nuevo</button>'; return false;
     }
     if (D.oferta && !cual(D.oferta)) D.oferta = '';
-    cargarPixel();
     if (!D.inicio.activo) { sinServicio(); return false; }
     if (!caja.querySelector('.ts-reserva')) return true;
     caja.querySelector('.ts-motivo').outerHTML = selector(); pintaHoras(); M.carga('horarios'); M.paso('horario'); return true;
@@ -158,7 +145,7 @@
     if (d.telefono.replace(/\D/g, '').slice(-10).length !== 10) valida('telefono', 'Escribe los 10 dígitos de tu celular');
     if (!/^\S+@\S+\.\S+$/.test(d.email.trim())) valida('email', 'Revisa tu correo');
   }
-  function enviado() { D.leadEnviado = true; if (pixel) meta('Lead'); if (window.apoloTrack) window.apoloTrack('generate_lead', { button_location: 'consulta_video' }); }
+  function enviado() { if (window.APOLO_META) window.APOLO_META('Lead'); if (window.apoloTrack) window.apoloTrack('generate_lead', { button_location: 'consulta_video' }); }
   var nuevoIntento = function () { return window.crypto && crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, function (c) { return (+c ^ Math.random() * 16 >> +c / 4).toString(16); }); };
 
   var ENVIO = {

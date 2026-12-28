@@ -161,15 +161,34 @@ const faqJsonLd = (body) => {
 
 const ldScript = (obj) => `<script type="application/ld+json">${JSON.stringify(obj).replace(/</g, '\\u003c')}</script>`;
 
+// Runs before anything else on /consulta: Meta PageView and our own first beacon, so
+// visitors who leave before the page is usable still count. Neither runs after
+// «Rechazar», on a private link or tab, and Meta does not get ?prueba=1 visits.
+// Meta receives one fixed image address: never add anything to it (no reason, campaign or person).
+const PIXEL_META = '1576151074275630';
+const PRIMERO = `<script>(function(){var no=false,q=new URLSearchParams(location.search),lee=function(k){try{return JSON.parse(sessionStorage.getItem(k))}catch(e){return null}};
+try{no=localStorage.getItem('apolo_cookies')==='rejected'}catch(e){}
+if(no||/[#&]t=/.test(location.hash)||(lee('apolo_tele')&&!q.get('nueva')))return;
+document.addEventListener('apolo-cookies',function(e){no=e.detail==='rejected'});
+var pr=q.get('prueba')?q.get('prueba')!=='0':!!lee('apolo_prueba'),o=/[?&]utm_/.test(location.search)?{utm_campaign:q.get('utm_campaign'),utm_content:q.get('utm_content')}:lee('apolo_origen')||{},id='';
+window.APOLO_META=function(ev){if(no||pr)return;var i=new Image();i.referrerPolicy='no-referrer';i.src='https://www.facebook.com/tr?id=${PIXEL_META}&ev='+ev+'&dl='+encodeURIComponent('https://apolofarmacia.com.mx/consulta')+'&noscript=1'};
+APOLO_META('PageView');
+try{id=sessionStorage.getItem('apolo_medida')||''}catch(e){}
+if(!id){id=window.crypto&&crypto.randomUUID?crypto.randomUUID():'10000000-1000-4000-8000-100000000000'.replace(/[018]/g,function(c){return(+c^Math.random()*16>>+c/4).toString(16)});try{sessionStorage.setItem('apolo_medida',id)}catch(e){}}
+window.APOLO_VISITA=id;
+try{fetch('${SUPABASE_URL}/functions/v1/telesalud',{method:'POST',keepalive:true,credentials:'omit',headers:{'Content-Type':'text/plain'},body:JSON.stringify({accion:'evento',s:id,c:(o.utm_campaign||'').slice(0,80),n:(o.utm_content||'').slice(0,80),prueba:pr||navigator.webdriver===true,ev:[{t:'vista',e:'pagina'}]})}).catch(function(){})}catch(e){}
+})();</script>\n`;
+
 // Website-only notice (cookies + Google Analytics on apolofarmacia.com.mx).
 // Kept OUT of site/aviso-de-privacidad.txt on purpose: that file must stay
 // byte-identical to the app's consent_texts 'privacidad' (docs/AGENTS.md).
 const P = 'margin: 0; font-size: 16px; line-height: 1.7; color: #4A5578';
 const SITIO_WEB_SECTION = `<section id="sitio-web" style="background: #F5F7FB; padding: 64px 24px"><div style="max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
-<h2 style="margin: 0; font-size: 22px; font-weight: 800; color: #141B3A">SITIO WEB: COOKIES Y GOOGLE ANALYTICS</h2>
+<h2 style="margin: 0; font-size: 22px; font-weight: 800; color: #141B3A">SITIO WEB: COOKIES, GOOGLE ANALYTICS Y META</h2>
 <p style="${P}">En el sitio web apolofarmacia.com.mx usamos cookies propias y el almacenamiento de tu navegador para que el sitio funcione (recordar tu elección sobre cookies y, en la Tienda, tu sesión y tu pedido), y cookies de Google Analytics (servicio de Google LLC) para medir de forma estadística cómo se usa el sitio: páginas visitadas, botones y enlaces que se tocan, tipo de dispositivo y navegador, ciudad aproximada y, en la Tienda, qué categorías y productos se agregan o apartan, identificados solo por su clave interna.</p>
 <p style="${P}">No enviamos a Google Analytics tu nombre, correo, teléfono, CURP, número de membresía ni ningún dato de salud, y la medición no se vincula con tu cuenta. Es una finalidad secundaria: puedes negarte sin que eso afecte los servicios. Google puede tratar estos datos en servidores fuera de México.</p>
-<p style="${P}">Para rechazarla toca «Rechazar» en el aviso de cookies del sitio: a partir de ese momento el sitio deja de cargar Google Analytics en ese navegador. También puedes bloquear o borrar las cookies desde la configuración de tu navegador. <a href="#sitio-web" data-cookie-reset data-track-skip>Cambiar mi elección de cookies</a>.</p>
+<p style="${P}">En la página de consulta por video, además, contamos con nuestros propios medios los pasos, botones y tiempo en la página, sin guardar lo que escribes, y avisamos a Meta que hubo una visita o un registro, sin decirle quién eres ni el motivo de tu consulta. Esta medición funciona desde que abres la página, salvo que la rechaces.</p>
+<p style="${P}">Para rechazar toda la medición toca «Rechazar» en el aviso de cookies del sitio: a partir de ese momento el sitio deja de usar Google Analytics, el píxel de Meta y nuestra medición en ese navegador. También puedes bloquear o borrar las cookies desde la configuración de tu navegador. <a href="#sitio-web" data-cookie-reset data-track-skip>Cambiar mi elección de cookies</a>.</p>
 </div></section>
 `;
 
@@ -332,7 +351,7 @@ function build() {
 <html lang="es-MX">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+${page.tele ? PRIMERO : ''}<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(page.title)}</title>
 <meta name="description" content="${esc(page.description)}">
 <link rel="canonical" href="${canonical}">

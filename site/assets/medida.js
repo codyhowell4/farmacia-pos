@@ -49,7 +49,7 @@
 
   window.ApoloMide = {
     iniciar: function (o) {
-      if (rechazo() || !C) return; info = o; sesion(); activo = true; mide('vista', o.enlace ? 'enlace' : 'pagina'); enviar();
+      if (rechazo() || !C) return; info = o; sesion(); activo = true; if (!window.APOLO_VISITA) { mide('vista', o.enlace ? 'enlace' : 'pagina'); enviar(); } // the page's first inline script already sent it
       var fin = function () { setTimeout(function () { var n = performance.getEntriesByType && performance.getEntriesByType('navigation')[0]; if (n) mide('carga', 'pagina', n.loadEventEnd); }, 0); };
       if (document.readyState === 'complete') fin(); else window.addEventListener('load', fin);
     },

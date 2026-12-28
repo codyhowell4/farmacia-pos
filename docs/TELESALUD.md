@@ -41,14 +41,14 @@ videollamada → nota y receta firmada → paquete o carrito → pago → envío
 - Los interruptores de Ajustes no dependen de la revisión sanitaria (decisión de Cody, 28 dic 2026); la lista queda como registro. Si se apaga «Atender de 12 a 17 años», quitar esa frase de `site/pages/consulta.html`.
 - Antibióticos en línea: solo de una receta firmada y vigente de la consulta, y una sola vez por receta.
 - WhatsApp a médicos: secretos `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`; plantilla `paciente_en_espera` (es_MX). Sin los secretos no se envía nada, aunque el interruptor esté encendido.
-- Meta pixel (1576151074275630, en Ajustes): solo PageView y Lead, con cookies aceptadas y nunca en enlaces privados. Se manda como imagen con dirección fija; `fbevents.js` NO se carga y la CSP lo bloquea, porque sus eventos y coincidencias automáticas se controlan desde Meta. Todos los parámetros (utm, motivo, fbclid) se quitan de la dirección; los utm se guardan solo en `tele_leads.origen`.
+- Meta pixel (`PIXEL_META` en `tools/build-site.mjs`): solo PageView y Lead, salvo que se toque «Rechazar» (decisión de Cody, 28 dic 2026; dicho en el aviso de cookies y en el aviso de privacidad v6). PageView sale del primer script de la página, antes de cargar lo demás. Nunca en enlaces privados ni con `?prueba=1`. Se manda como imagen con dirección fija; `fbevents.js` NO se carga y la CSP lo bloquea, porque sus eventos y coincidencias automáticas se controlan desde Meta. Todos los parámetros (utm, motivo, fbclid) se quitan de la dirección; los utm se guardan solo en `tele_leads.origen`.
 - e.firma: la llave y la contraseña se quedan en el navegador; el servidor recibe la firma y la verifica. No se valida la cadena del SAT ni OCSP.
 
 ## Videoconsulta de pago anterior
 Oculta en la app del paciente con `PAID_VIDEO_ENABLED = false` (`public/customer-app/js/app.js`); con `true` vuelve. No se borró nada: las citas por video ya agendadas se ven y se abren en Mis citas, y la cita en persona sigue igual.
 
 ## Para revisión del responsable sanitario
-1. Aviso de privacidad v5 (datos de salud, telesalud, proveedores).
+1. Aviso de privacidad v6 (datos de salud, telesalud, proveedores).
 2. Consentimiento de teleconsulta, transcripción y firma electrónica.
 3. Pacientes de 12 a 17 años con tutor presente (encendido el 28 dic 2026, revisión pendiente).
 4. Antibióticos con receta electrónica en pedidos en línea (encendido el 28 dic 2026, revisión pendiente).
