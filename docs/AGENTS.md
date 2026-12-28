@@ -345,6 +345,7 @@ The canonical schema is **`supabase/schemas/supabase_schema.sql`**. Additional m
 ### Finanzas y turnos: solo personal (2026-12-28)
 - `20261228150000_finanzas_turnos_solo_personal.sql`: `expenses`, `manual_revenue`, `shift_activity_counts`, `shift_point_events` and `shift_points_summary` need `is_org_staff()`. Comparing `org_id` alone is NOT enough: customer profiles share the pharmacy's `org_id`.
 - `close_shift` and `set_shift_activity_count` need staff; `close_all_open_shifts` needs admin. Test: `tools/sql-tests/finanzas_turnos.sql` (keeps its own begin/rollback).
+- `20261228160000_inteligencia_inventario_solo_personal.sql`: `get_inventory_intelligence` (costs, sales volumes) and `get_reorder_recommendations`, which reads through it, need staff of that org. Test: `tools/sql-tests/inteligencia_inventario.sql`.
 
 ### Telesalud (2026-12-28)
 - Full reference: `docs/TELESALUD.md`. All `tele_*` access goes through the `telesalud` edge function.
