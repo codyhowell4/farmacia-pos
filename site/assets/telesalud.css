@@ -48,11 +48,18 @@
 .ts video{width:100%;border-radius:14px;background:var(--no)}
 .ts-chat{display:flex;flex-direction:column;gap:8px;max-height:50vh;overflow-y:auto}.ts-chat>div{align-self:flex-start;max-width:85%;background:var(--cl);border-radius:16px;padding:10px 14px}.ts-chat>.mio{align-self:flex-end;background:var(--az);color:#fff}.ts-chat p{white-space:pre-wrap;overflow-wrap:anywhere}.ts-chat small{opacity:.75}
 .ts-toast{position:fixed;z-index:90;left:50%;top:20px;transform:translateX(-50%);background:#141B5E;color:#fff;font-weight:700;border-radius:14px;padding:14px 20px;max-width:calc(100vw - 32px);box-shadow:0 12px 32px rgba(20,27,94,.3)}
+/* Booking: first screen */
+.ts-reserva{display:flex;flex-direction:column;gap:12px}.ts-reserva .ts-horarios{min-height:334px;display:flex;flex-direction:column;gap:10px}
+.ts-motivo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px}.ts-motivo select{flex:1;min-width:0;min-height:44px;border:1.5px solid #B9C2DB;border-radius:12px;padding:8px 10px;font:inherit;font-size:16px;font-weight:600;color:var(--az);background:#fff}
+.ts-turnos{display:flex;gap:4px;background:var(--cl);border-radius:12px;padding:4px}.ts-turnos button{flex:1 1 auto;min-height:40px;border:0;border-radius:9px;background:none;color:var(--mu);font:inherit;font-size:14px;font-weight:700;cursor:pointer;padding:0 4px}.ts-turnos button[aria-pressed=true]{background:#fff;color:var(--az);box-shadow:0 1px 4px rgba(20,27,94,.18)}
+.ts-reserva .ts-horas{grid-template-columns:repeat(3,1fr);max-height:none;overflow:visible;margin:0;padding:0}.ts-reserva .ts-horas button{padding:8px 4px;color:var(--az)}
+.ts-cita-elegida{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#EEF1FC;border-radius:14px;padding:12px 16px}.ts-cita-elegida b{color:var(--az);font-size:17px;display:block}.ts-cita-elegida span{color:var(--mu);font-size:15px}
 /* Booking steps */
 .ts-paso{color:var(--az);font-weight:800;font-size:15px}
 .ts-motivos{display:grid;gap:10px}.ts-motivos button{text-align:left;border:1.5px solid #B9C2DB;background:#fff;border-radius:16px;padding:16px 18px;font:inherit;color:var(--tx);cursor:pointer;min-height:64px}.ts-motivos b{display:block;font-size:17px}.ts-motivos span{color:var(--mu);font-size:15px}.ts-motivos button:hover{border-color:var(--az);background:#EEF1FC}
 .ts-btn.ts-enorme{min-height:68px;font-size:20px}.ts-extras{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:4px 16px;border-top:1px solid var(--li);padding-top:10px}.ts-extras .ts-check{font-size:17px;min-height:48px;align-items:center}
 .ts-doc{border:1px solid var(--li);border-radius:14px;padding:12px 14px}.ts-doc pre{white-space:pre-wrap;font:inherit;font-size:14px;color:var(--mu);max-height:240px;overflow-y:auto;margin:8px 0 0}
+.ts-prueba{margin:0;color:#fff;background:#8C1D1D;border-radius:10px;padding:8px 12px;font-weight:700;font-size:14px}
 .ts-trampa{position:absolute!important;left:-9999px}
 body.en-consulta .solo-info{display:none!important}
 .tc-hero{background:#141B5E;padding:clamp(32px,6vw,72px) 20px}
@@ -62,6 +69,7 @@ body.en-consulta .solo-info{display:none!important}
 .tc-hero .solo-info p{color:#D4D9F5;font-size:19px;line-height:1.55;margin:16px 0 0;max-width:34em}
 .tc-hero .tc-form{background:#fff;border-radius:24px;padding:24px;width:100%;max-width:none}
 @media(min-width:900px){.tc-hero>div{grid-template-columns:1.15fr .85fr;gap:64px}}
+@media(max-width:899px){.tc-hero{padding:14px 12px 32px!important}.tc-hero>div{gap:14px}.tc-hero h1.tc-h1,.tc-hero .solo-info h1{font-size:clamp(18px,5.4vw,26px)!important;padding:0 4px}body:not(.en-consulta) .tc-hero .solo-info p{display:none}.tc-hero .tc-form{padding:18px 16px;border-radius:20px}}
 body.en-consulta .tc-hero{background:#F5F7FB;padding:28px 16px 64px;min-height:60vh}
 body.en-consulta .tc-hero>div{display:block}body.en-consulta .tc-hero .tc-form{background:none;padding:0;max-width:720px}
 .tc-sec{padding:clamp(48px,7vw,80px) 20px}.tc-sec>div{max-width:1120px;margin:0 auto}.tc-sec h2{margin:0 0 24px;font-size:clamp(27px,4vw,38px);line-height:1.15;font-weight:800;color:#141B3A;text-wrap:balance}

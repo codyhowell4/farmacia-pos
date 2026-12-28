@@ -37,7 +37,9 @@
     '.ck-reject:hover{background:#EEF0FA}' +
     '@media (max-width:767px){.ck-banner{left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));max-width:none;padding:14px}' +
     'body.has-bottom-bar .ck-banner,body.has-cartbar .ck-banner{bottom:calc(84px + env(safe-area-inset-bottom))}' +
-    '.ck-banner p{font-size:14px}.ck-banner a{display:inline-flex;min-height:44px;align-items:center}}';
+    '.ck-banner p{font-size:14px}.ck-banner a{display:inline-flex;min-height:44px;align-items:center}' +
+    // /consulta: the notice must not cover the times
+    '[data-page=consulta] .ck-banner{padding:10px 12px;gap:8px}[data-page=consulta] .ck-banner p{font-size:13px;line-height:1.35}[data-page=consulta] .ck-banner a{display:inline;min-height:0;padding:6px 0}[data-page=consulta] .ck-actions button{min-height:40px}}';
 
   var banner = null;
 
@@ -71,7 +73,7 @@
     banner.setAttribute('aria-label', 'Aviso de cookies');
     banner.setAttribute('data-section', 'cookies');
     banner.innerHTML =
-      '<p>Usamos cookies propias, de Google Analytics y, en la página de consulta, de Meta para medir el uso del sitio y los anuncios. Consulta nuestro <a href="/aviso-de-privacidad#sitio-web" data-track-skip>Aviso de privacidad</a>.</p>' +
+      '<p>' + (document.body.getAttribute('data-page') === 'consulta' ? 'Usamos cookies propias, de Google Analytics y de Meta para medir el sitio y los anuncios. ' : 'Usamos cookies propias, de Google Analytics y, en la página de consulta, de Meta para medir el uso del sitio y los anuncios. Consulta nuestro ') + '<a href="/aviso-de-privacidad#sitio-web" data-track-skip>Aviso de privacidad</a>.</p>' +
       '<div class="ck-actions"><button type="button" class="ck-reject" data-track-skip>Rechazar</button>' +
       '<button type="button" class="ck-accept" data-track-label="cookies_aceptar">Aceptar</button></div>';
     banner.querySelector('.ck-reject').addEventListener('click', function () { choose('rejected'); });

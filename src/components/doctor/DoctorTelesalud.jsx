@@ -66,11 +66,12 @@ const CitaAgenda = ({ c }) => (
   <li className="rounded-lg border border-slate-200 p-4 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-lg font-bold text-[#1E2A8A] first-letter:uppercase">{new Date(c.programada).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}</p><Etiquetas c={c} /></div>
     <p className="mt-1 text-base font-semibold text-slate-900">{[c.paciente.nombre, c.paciente.edad != null && `${c.paciente.edad} años`, SEXO[c.paciente.sexo]].filter(Boolean).join(', ')}</p>
+    {c.datos_pendientes && <p className="mt-1 text-sm font-medium text-amber-800">El paciente todavía no completa sus datos ni sus consentimientos. Sin ellos no podrá entrar a la videollamada.</p>}
     <dl className="mt-2 space-y-1 text-slate-800">
       <div><dt className="inline font-medium">Motivo: </dt><dd className="inline">{c.oferta}</dd></div>
       {c.adicionales?.length > 0 && <div><dt className="inline font-medium">También le interesa: </dt><dd className="inline">{c.adicionales.join(', ')}</dd></div>}
       <div><dt className="inline font-medium">En sus palabras: </dt><dd className="inline">{c.motivo || 'No escribió nada.'}</dd></div>
-      <div><dt className="inline font-medium">{c.seguimiento ? 'Se conectó desde (última vez): ' : 'Se conecta desde: '}</dt><dd className="inline">{c.ubicacion}</dd></div>
+      <div><dt className="inline font-medium">{c.seguimiento ? 'Se conectó desde (última vez): ' : 'Se conecta desde: '}</dt><dd className="inline">{c.ubicacion || 'Sin capturar'}</dd></div>
       {c.tutor && <div className="text-amber-800"><dt className="inline font-medium">Menor de edad. Tutor: </dt><dd className="inline">{c.tutor}</dd></div>}
     </dl>
     <Button asChild variant="outline" className="mt-3"><Link to={`/doctor/customers/${c.paciente.id}`}>Abrir expediente</Link></Button>

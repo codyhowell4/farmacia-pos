@@ -1,25 +1,21 @@
 <section class="tc-hero"><div>
-<div class="solo-info"><h1>Tu consulta médica por video, gratis</h1><p>Habla hoy con un médico desde tu celular, sin salir de casa. Déjanos tus datos y elige si quieres verlo ahora o agendar.</p></div>
-<div class="tc-form ts" id="telesalud" data-track-skip><form data-paso="contacto" novalidate>
-<h2>Empieza aquí</h2>
-<label class="ts-campo"><span>Nombre completo</span><input name="nombre" autocomplete="name" required minlength="3"></label>
-<label class="ts-campo"><span>Celular (10 dígitos)</span><input name="telefono" type="tel" inputmode="numeric" autocomplete="tel-national" required></label>
-<label class="ts-campo"><span>Correo</span><input name="email" type="email" autocomplete="email" required></label>
-<label class="ts-trampa" aria-hidden="true">Sitio web<input name="sitio_web" tabindex="-1" autocomplete="off"></label>
-<div class="ts-error" role="alert" hidden></div>
-<button class="ts-btn" type="submit" disabled>Continuar</button>
-<p class="ts-nota">Usaremos tus datos para darte la consulta. Lee nuestro <a href="/aviso-de-privacidad">aviso de privacidad</a>.</p>
-<p class="ts-nota">Si es una emergencia, llama al 911.</p>
-</form></div>
+<div class="solo-info"><h1>Tu consulta médica por video, gratis</h1><p>Habla con un médico desde tu celular, sin salir de casa. Elige el horario que te quede mejor y nosotros te confirmamos.</p></div>
+<div class="tc-form ts" id="telesalud" data-track-skip><div class="ts-reserva">
+<h2>Elige día y hora</h2>
+<label class="ts-motivo"><span>Motivo</span><select name="oferta"><option value="">Elige uno</option><option value="general">Enfermedad general</option><option value="peso">Control de peso</option><option value="cabello">Caída del cabello</option><option value="piel">Acné y piel</option><option value="hombre">Salud masculina</option><option value="cronicos">Diabetes y presión</option></select></label>
+<div class="ts-horarios"><p class="ts-cargando">Buscando horarios…</p></div>
+<button type="button" class="ts-btn ts-claro" data-ahora data-ev="ver_medico_ahora">Ver a un médico ahora</button>
+<p class="ts-nota">Primera consulta gratis, sin tarjeta. Si es una emergencia, llama al 911.</p>
+</div></div>
 </div></section>
-<section class="tc-sec solo-info" style="background: #FFFFFF"><div><h2>Así funciona</h2><ol class="tc-pasos"><li><b>Cuéntanos qué necesitas</b>Déjanos tus datos y dinos en qué te ayudamos. Toma un par de minutos.</li><li><b>Entra a tu consulta</b>Espera a un médico en línea o elige el día y la hora que te queden mejor.</li><li><b>Recibe tu receta</b>Si la necesitas, te llega firmada por correo. Puedes pedir tus medicamentos a domicilio en CDMX.</li></ol></div></section>
+<section class="tc-sec solo-info" style="background: #FFFFFF"><div><h2>Así funciona</h2><ol class="tc-pasos"><li><b>Elige tu horario</b>Escoge el día y la hora, y déjanos tu nombre, celular y correo.</li><li><b>Entra a tu consulta</b>Te confirmamos tu cita. Antes de la videollamada completas los datos del paciente.</li><li><b>Recibe tu receta</b>Si la necesitas, te llega firmada por correo. Puedes pedir tus medicamentos a domicilio en CDMX.</li></ol></div></section>
 <section class="tc-sec solo-info" style="background: #F5F7FB"><div><h2>¿En qué te podemos ayudar?</h2><div class="ts ts-motivos" style="max-width: none; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr))" data-track-skip>
-<button type="button" data-motivo="general" data-track-skip><b>Enfermedad general</b><span>Gripa, tos, dolor de garganta y resfriado</span></button>
-<button type="button" data-motivo="peso" data-track-skip><b>Control de peso</b><span>Acompañamiento médico para bajar de peso de forma segura</span></button>
-<button type="button" data-motivo="cabello" data-track-skip><b>Caída del cabello</b><span>Valoración y tratamiento</span></button>
-<button type="button" data-motivo="piel" data-track-skip><b>Acné y piel</b><span>Acné, manchas y cuidado de la piel</span></button>
-<button type="button" data-motivo="hombre" data-track-skip><b>Salud masculina</b><span>Atención discreta y privada</span></button>
-<button type="button" data-motivo="cronicos" data-track-skip><b>Diabetes y presión</b><span>Seguimiento y resurtido de tu tratamiento</span></button>
+<button type="button" data-motivo="general" data-ev="tarjeta_general" data-track-skip><b>Enfermedad general</b><span>Gripa, tos, dolor de garganta y resfriado</span></button>
+<button type="button" data-motivo="peso" data-ev="tarjeta_peso" data-track-skip><b>Control de peso</b><span>Acompañamiento médico para bajar de peso de forma segura</span></button>
+<button type="button" data-motivo="cabello" data-ev="tarjeta_cabello" data-track-skip><b>Caída del cabello</b><span>Valoración y tratamiento</span></button>
+<button type="button" data-motivo="piel" data-ev="tarjeta_piel" data-track-skip><b>Acné y piel</b><span>Acné, manchas y cuidado de la piel</span></button>
+<button type="button" data-motivo="hombre" data-ev="tarjeta_hombre" data-track-skip><b>Salud masculina</b><span>Atención discreta y privada</span></button>
+<button type="button" data-motivo="cronicos" data-ev="tarjeta_cronicos" data-track-skip><b>Diabetes y presión</b><span>Seguimiento y resurtido de tu tratamiento</span></button>
 </div></div></section>
 <section class="tc-sec tc-faq solo-info" style="background: #FFFFFF"><div style="max-width: 820px"><h2>Preguntas frecuentes</h2>
 <details><summary>¿La consulta de verdad es gratis?<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1E2A8A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></summary><p>Sí. Tu primera consulta por video no tiene costo y no pedimos tarjeta para agendar. Si tu médico te receta un tratamiento, tú decides si lo compras con nosotros o en la farmacia que prefieras.</p></details>

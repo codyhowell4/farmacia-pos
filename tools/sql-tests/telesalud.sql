@@ -181,5 +181,34 @@ select tele_tick();
 insert into t_res (prueba, ok, detalle) select 'a los 3 min: ofrecer cita y avisar al admin', estado = 'sin_medico' and aviso_admin_pendiente, estado from tele_consults where token_hash = 'tarde';
 do $$ begin insert into doctor_efirma (profile_id, cer_base64, key_base64) values (pg_temp.id('docA'), 'x', 'LLAVE'); insert into t_res (prueba, ok) values ('la base rechaza guardar una llave privada', false);
 exception when check_violation then insert into t_res (prueba, ok) values ('la base rechaza guardar una llave privada', true); end $$;
+-- /consulta: time and contact saved before the patient data
+update tele_settings set modo_sin_medico = true where org_id = pg_temp.id('org');
+do $$ declare v timestamptz; r1 uuid; r2 uuid; begin
+  select min(inicio) into v from tele_slots_publicos(pg_temp.id('org'));
+  insert into tele_consults (org_id, token_hash, oferta, customer_id, email, telefono, ubicacion, datos_pendientes) values (pg_temp.id('org'), 'res1', 'zz_prueba', pg_temp.id('pac1'), 'r1@prueba.invalid', '55', '', true) returning id into r1;
+  insert into tele_consults (org_id, token_hash, oferta, customer_id, email, telefono, ubicacion, datos_pendientes) values (pg_temp.id('org'), 'res2', 'zz_prueba', pg_temp.id('pac2'), 'r2@prueba.invalid', '55', '', true) returning id into r2;
+  perform tele_reservar(r1, v);
+  insert into t_res (prueba, ok, detalle) select 'solicitud sin datos: guardada por confirmar', estado = 'agendada' and por_confirmar and datos_pendientes and programada = v and appointment_id is null, v::text from tele_consults where id = r1;
+  insert into t_res (prueba, ok) select 'el horario pedido deja de ofrecerse', not exists (select 1 from tele_slots_publicos(pg_temp.id('org')) where inicio = v);
+  begin perform tele_reservar(r2, v); insert into t_res (prueba, ok) values ('un horario, una solicitud', false);
+  exception when others then insert into t_res (prueba, ok, detalle) values ('un horario, una solicitud', sqlerrm = 'HORARIO_OCUPADO', sqlerrm); end;
+  begin update tele_consults set estado = 'espera' where id = r1; insert into t_res (prueba, ok) values ('sin datos ni consentimientos no hay sala de espera', false);
+  exception when check_violation then insert into t_res (prueba, ok) values ('sin datos ni consentimientos no hay sala de espera', true); end;
+end $$;
+-- own tracking
+do $$ declare a uuid := gen_random_uuid(); b uuid := gen_random_uuid(); c uuid := gen_random_uuid(); o uuid := pg_temp.id('org'); j jsonb; f text; begin
+  perform tele_registrar_eventos(o, 'k', a, 'zz_camp', 'x', false, '[{"t":"vista","e":"pagina"},{"t":"paso","e":"horario"},{"t":"toque","e":"dia_2","p":"horario"},{"t":"paso","e":"contacto"}]');
+  perform tele_registrar_eventos(o, 'k', b, 'zz_camp', 'x', true, '[{"t":"vista","e":"pagina"},{"t":"logro","e":"datos"}]');
+  perform tele_registrar_eventos(o, 'k', c, 'zz_camp', 'x', false, '[{"t":"vista","e":"pagina"},{"t":"toque","e":"cookies_rechazar"}]');
+  j := tele_embudo_pagina(o, now() - interval '1 hour', now() + interval '1 hour', 'zz_camp');
+  insert into t_res (prueba, ok, detalle) values ('embudo: pasos, sin pruebas ni rechazos', (select string_agg(x->>'personas', ',' order by (x->>'paso')::int) from jsonb_array_elements(j->'pasos') x) = '1,1,1,0,0,0,0' and j->>'rechazaron' = '1', j::text);
+  insert into rate_limit_events (bucket, key) select 'tele-evento', 'lleno' from generate_series(1, 300);
+  insert into t_res (prueba, ok) values ('eventos: límite por conexión', tele_registrar_eventos(o, 'lleno', gen_random_uuid(), null, null, false, '[{"t":"vista","e":"pagina"}]') = 0);
+  begin insert into tele_eventos (org_id, sesion, tipo, elemento) values (o, a, 'toque', 'ana@correo.com'); insert into t_res (prueba, ok) values ('eventos: no acepta un correo', false);
+  exception when check_violation then insert into t_res (prueba, ok) values ('eventos: no acepta un correo', true); end;
+  insert into t_res (prueba, ok) select 'eventos: público y cuentas sin acceso a la tabla', bool_and(not has_table_privilege(r, 'public.tele_eventos', p)) from unnest(array['anon','authenticated']) r, unnest(array['select','insert','update','delete']) p;
+  insert into t_res (prueba, ok) select 'funciones nuevas solo para el servidor', count(*) = 4 and bool_and(not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute') and has_function_privilege('service_role', p.oid, 'execute'))
+    from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('tele_slots_publicos','tele_reservar','tele_registrar_eventos','tele_embudo_pagina');
+end $$;
 select n, prueba, ok, detalle from t_res order by ok, n;
 rollback;

@@ -79,7 +79,7 @@ const resumenes = async (cs: J[]): Promise<J[]> => {
   return cs.map((c) => { const cli = (ok(clis) as J[]).find((x) => x.id === c.customer_id)!;
     return { id: c.id, estado: c.estado, oferta: of.find((o) => o.slug === c.oferta)?.nombre, adicionales: of.filter((o) => o.slug !== c.oferta && (c.adicionales || []).includes(o.slug)).map((o) => o.nombre), cita: c.appointment_id,
       paciente: { id: cli.id, nombre: cli.full_name, edad: cli.date_of_birth ? edad(cli.date_of_birth) : null, sexo: cli.sexo }, regresa: antes.some(([p, a]) => p === c.customer_id && a !== c.appointment_id), seguimiento: !!c.seguimiento_de,
-      tutor: c.es_menor ? `${cli.guardian_name} (${cli.guardian_relationship})` : null, ubicacion: c.ubicacion, motivo: c.motivo,
+      tutor: c.es_menor ? `${cli.guardian_name} (${cli.guardian_relationship})` : null, ubicacion: c.ubicacion, motivo: c.motivo, datos_pendientes: c.datos_pendientes,
       programada: c.programada, en_cola_desde: c.en_cola_desde, aceptada_at: c.aceptada_at, paciente_conectado: !!c.paciente_visto_at && Date.now() - Date.parse(c.paciente_visto_at) < 45000, transcripcion: c.consentimiento_transcripcion }; });
 };
 const resumen = async (c: J) => (await resumenes([c]))[0];

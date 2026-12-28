@@ -100,10 +100,13 @@
 
     // ── Visit ───────────────────────────────────────────────
     var medico = function (m) { return m ? '<p class="ts-medico"><b>' + esc(m.nombre) + '</b><span>' + esc(m.especialidad || '') + (m.cedula ? '. Cédula ' + esc(m.cedula) : '') + '</span></p>' : ''; };
+    // Saved with time and contact only. o.completar opens the patient data form (only /consulta has it).
+    var faltan = function (c) { return !c.datos_pendientes ? '' : '<p>Para tu videollamada faltan los datos del paciente y tus consentimientos.</p>' + (o.completar ? '<button class="ts-btn" data-a="completar">Completar mis datos</button>' : '<p>Complétalos desde el enlace que te enviamos por correo.</p>'); };
     function visita(c) {
       if (c.estado === 'aceptada') return S.enLlamada ? llamada(c) : listo(c);
       if (c.estado === 'espera') return espera(c);
       if (c.estado === 'agendada') return agendada(c);
+      if (c.datos_pendientes) { pinta('faltan', '<div class="ts-tarjeta"><h2>Recibimos tu solicitud</h2>' + faltan(c) + '<button class="ts-texto" data-a="cancelar">Cancelar mi solicitud</button></div>'); return; }
       var sin = c.estado === 'sin_medico';
       if (pinta('elige:' + c.estado, '<div class="ts-tarjeta"><h2>' + (sin ? 'Nuestros médicos están ocupados' : 'Hola, ' + esc(c.nombre) + '. ¿Cuándo quieres tu consulta?') + '</h2>' +
         '<p>' + (sin ? 'Nadie pudo tomar tu consulta en este momento. Elige un horario y te esperamos con tu médico.' : 'Tu primera consulta es gratis. También te enviamos tu enlace privado por correo.') + '</p>' +
@@ -128,11 +131,11 @@
     function agendada(c) {
       if (c.por_confirmar) { // no doctor yet: a request, never a way into a call
         var paso = Date.parse(c.programada) < Date.now() + desfase;
-        pinta('solicitud:' + paso + c.programada, '<div class="ts-tarjeta"><h2>Recibimos tu solicitud</h2><p class="ts-grande">' + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) + '</p><p>' + (paso ? 'Este horario ya pasó. Si todavía no hablamos contigo, la farmacia te contactará para elegir otro.' : '<b>La farmacia te contactará para confirmar tu cita.</b> Todavía no necesitas conectarte. Cuando esté confirmada te enviaremos un correo con el enlace para entrar.') + '</p><button class="ts-texto" data-a="cancelar">Cancelar mi solicitud</button></div>');
+        pinta('solicitud:' + paso + c.datos_pendientes + c.programada, '<div class="ts-tarjeta"><h2>Recibimos tu solicitud</h2><p class="ts-grande">' + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) + '</p><p>' + (paso ? 'Este horario ya pasó. Si todavía no hablamos contigo, la farmacia te contactará para elegir otro.' : '<b>La farmacia te contactará para confirmar tu cita.</b> Todavía no necesitas conectarte. Cuando esté confirmada te enviaremos un correo con el enlace para entrar.') + '</p>' + (paso ? '' : faltan(c)) + '<button class="ts-texto" data-a="cancelar">Cancelar mi solicitud</button></div>');
         return;
       }
-      pinta('agendada:' + c.puede_entrar + c.programada, '<div class="ts-tarjeta"><h2>Tu cita está lista</h2><p class="ts-grande">' + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) + '</p>' + medico(c.medico) +
-        (c.puede_entrar ? '<button class="ts-btn" data-a="ahora">Avisar que ya estoy aquí</button>' : '<p>Podrás entrar 10 minutos antes desde el enlace que enviamos a tu correo.</p>') +
+      pinta('agendada:' + c.puede_entrar + c.datos_pendientes + c.programada, '<div class="ts-tarjeta"><h2>Tu cita está lista</h2><p class="ts-grande">' + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) + '</p>' + medico(c.medico) +
+        (c.datos_pendientes ? faltan(c) : c.puede_entrar ? '<button class="ts-btn" data-a="ahora">Avisar que ya estoy aquí</button>' : '<p>Podrás entrar 10 minutos antes desde el enlace que enviamos a tu correo.</p>') +
         '<button class="ts-texto" data-a="cancelar">Cancelar mi cita</button></div>');
     }
     function espera(c) {
@@ -316,6 +319,7 @@
         var v = await api('video'); S.enLlamada = true; S.firma = null; S.ofrecido = null; S.pago = {}; hoja.hidden = true; S.pantalla = 'llamada';
         cuerpo.innerHTML = '<div class="ts-video"><iframe title="Videollamada con tu médico" allow="camera; microphone; autoplay; fullscreen; display-capture" allowfullscreen src="' + esc(v.url + (v.url.indexOf('?') < 0 ? '?' : '&') + 't=' + v.token) + '"></iframe></div><p class="ts-nota">¿No ves o no escuchas a tu médico? <button type="button" class="ts-liga" data-a="entrar">Reconectar la llamada</button></p>'; cuerpo.scrollIntoView({ block: 'start' }); await ciclo();
       },
+      completar: function () { return o.completar(S.e.consulta); },
       plegar: function (b) { var x = hoja.querySelector('.ts-hoja-cuerpo'); x.hidden = !x.hidden; b.textContent = x.hidden ? 'Ver' : 'Ocultar'; b.setAttribute('aria-expanded', String(!x.hidden)); },
       ver: async function (b) { S.vista = b.dataset.v; S.recien = false; await portal(true); repetir(S.vista === 'mensajes' ? 8000 : 20000); },
       quiero: function (b, art, p) { S.pago[p.id] = { si: true }; art.querySelector('.ts-pago').innerHTML = paso(p); },
@@ -346,5 +350,5 @@
     ciclo();
     return { destruir: function () { vivo = false; clearTimeout(reloj); clearInterval(tic); el.innerHTML = ''; }, api: api };
   }
-  window.ApoloTele = { montar: montar, cliente: cliente, esc: esc };
+  window.ApoloTele = { montar: montar, cliente: cliente, esc: esc, dia: dia, hora: hora };
 })();
