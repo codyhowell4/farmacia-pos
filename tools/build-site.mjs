@@ -48,7 +48,7 @@ const PAGES = [
     // Telesalud booking page (ads land here): no phone buttons, no prices.
     slug: 'consulta', path: '/consulta', priority: '0.9',
     title: 'Consulta médica gratis por video | Farmacia Apolo',
-    description: 'Habla hoy con un médico por videollamada. Tu primera consulta es gratis: elige verlo ahora o agenda tu cita. Receta electrónica y entregas en CDMX.',
+    description: 'Habla con un médico por videollamada. Tu primera consulta es gratis: déjanos tu nombre y celular y elige tu horario. Receta electrónica y entregas en CDMX.',
     styles: ['telesalud.css'], scripts: ['medida.js', 'telesalud.js', 'consulta.js'], tele: true,
   },
   {
@@ -177,7 +177,7 @@ try{id=sessionStorage.getItem('apolo_medida')||''}catch(e){}
 if(!id){id=window.crypto&&crypto.randomUUID?crypto.randomUUID():'10000000-1000-4000-8000-100000000000'.replace(/[018]/g,function(c){return(+c^Math.random()*16>>+c/4).toString(16)});try{sessionStorage.setItem('apolo_medida',id)}catch(e){}}
 window.APOLO_VISITA=id;
 var vis='nueva',ref='';try{if(localStorage.getItem('apolo_visita'))vis='regresa';localStorage.setItem('apolo_visita','1')}catch(e){}try{ref=document.referrer?new URL(document.referrer).hostname:''}catch(e){}
-try{fetch('${SUPABASE_URL}/functions/v1/telesalud',{method:'POST',keepalive:true,credentials:'omit',headers:{'Content-Type':'text/plain'},body:JSON.stringify({accion:'evento',s:id,c:(o.utm_campaign||'').slice(0,80),n:(o.utm_content||'').slice(0,80),prueba:pr||navigator.webdriver===true,r:ref,v:vis,ev:[{t:'vista',e:'pagina'}]})}).catch(function(){})}catch(e){}
+try{fetch('${SUPABASE_URL}/functions/v1/telesalud',{method:'POST',keepalive:true,credentials:'omit',headers:{'Content-Type':'text/plain'},body:JSON.stringify({accion:'evento',s:id,c:(o.utm_campaign||'').slice(0,80),n:(o.utm_content||'').slice(0,80),prueba:pr||navigator.webdriver===true,r:ref,v:vis,ev:[{t:'vista',e:'inicio'}]})}).catch(function(){})}catch(e){}
 })();</script>\n`;
 
 // Website-only notice (cookies + Google Analytics on apolofarmacia.com.mx).

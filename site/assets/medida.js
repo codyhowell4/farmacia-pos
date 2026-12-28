@@ -40,7 +40,7 @@
   // Started vs finished: "finished" only means it looks complete. The value never leaves the page.
   var completo = function (x) {
     var v = String(x.value || '').trim(); if (x.type === 'checkbox') return x.checked; if (!v || (x.validity && !x.validity.valid)) return false;
-    return x.name === 'nombre' || x.name === 'firma' || x.name === 'tutor_nombre' ? /\S+\s+\S+/.test(v) : x.name === 'telefono' ? v.replace(/\D/g, '').length >= 10 : x.name === 'email' ? /^\S+@\S+\.\S+$/.test(v) : true;
+    if (x.name === 'nombre' && paso === 'contacto') return v.length >= 2; return x.name === 'nombre' || x.name === 'firma' || x.name === 'tutor_nombre' ? /\S+\s+\S+/.test(v) : x.name === 'telefono' ? v.replace(/\D/g, '').length >= 10 : x.name === 'email' ? /^\S+@\S+\.\S+$/.test(v) : true;
   };
   var campo = function (e) {
     var x = e.target; if (!x || !x.name || !x.closest || !x.closest('#telesalud') || x.name === 'sitio_web') return;
@@ -60,17 +60,19 @@
   function salida() { if (desde) { mide('salida', 'pagina', performance.now() - desde); desde = 0; } enviar(); }
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') salida(); else if (!desde) desde = performance.now(); });
   window.addEventListener('pagehide', salida); window.addEventListener('pageshow', function (e) { if (e.persisted && !desde) desde = performance.now(); });
-  window.addEventListener('error', function (e) { mide('error', 'js:' + String(e.filename || '').split('/').pop().split('?')[0] + ':' + (e.lineno || 0)); });
+  // Only our own files: the Facebook and Instagram apps inject scripts of theirs
+  // (navigation_performance_logger_android, or no file name) that fail on every site.
+  window.addEventListener('error', function (e) { if (String(e.filename || '').indexOf(location.origin + '/') !== 0 || /navigation_performance_logger/.test(e.filename)) return; mide('error', 'js:' + String(e.filename || '').split('/').pop().split('?')[0] + ':' + (e.lineno || 0)); });
   document.addEventListener('apolo-cookies', function (e) { negado = e.detail === 'rejected'; if (negado) { cola = [{ t: 'toque', e: 'cookies_rechazar' }]; if (activo) enviar(); activo = false; try { sessionStorage.removeItem('apolo_medida'); localStorage.removeItem('apolo_visita'); } catch (x) { /* noop */ } } });
 
   window.ApoloMide = {
     iniciar: function (o) {
-      if (rechazo() || !C) return; info = o; sesion(); activo = true; if (!window.APOLO_VISITA) { mide('vista', o.enlace ? 'enlace' : 'pagina'); enviar(); } // the page's first inline script already sent it
+      if (rechazo() || !C) return; info = o; sesion(); activo = true; if (!window.APOLO_VISITA) { mide('vista', o.enlace ? 'enlace' : 'inicio'); enviar(); } // the page's first inline script already sent it
       var fin = function () { setTimeout(function () { var n = performance.getEntriesByType && performance.getEntriesByType('navigation')[0]; if (n) mide('carga', 'pagina', n.loadEventEnd); }, 0); };
       if (document.readyState === 'complete') fin(); else window.addEventListener('load', fin);
     },
     paso: function (p) { paso = p; mide('paso', p); enviar(); }, // at once: many leave right after
-    error: function (e) { mide('error', e); }, logro: function (e) { mide('logro', e); enviar(); }, carga: function (e) { mide('carga', e, performance.now()); },
+    error: function (e) { mide('error', e); }, logro: function (e) { mide('logro', e); enviar(); }, carga: function (e, t0) { mide('carga', e, performance.now() - (t0 || 0)); },
     intento: function (e) { mide('intento', e); },
     rechazo: rechazo,
     parar: function () { salida(); activo = false; },

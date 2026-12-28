@@ -8,7 +8,7 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import EmbudoPagina from './EmbudoPagina';
-import GestionCita from './GestionCita';
+import GestionCita, { GESTION } from './GestionCita';
 import Hilos from '@/components/telesalud/Hilos';
 import { supabase } from '@/lib/supabase';
 import { tele, pesos, fechaHora } from '@/lib/telesalud';
@@ -31,12 +31,12 @@ const copiar = (t) => navigator.clipboard.writeText(t).then(() => toast.success(
 const Embudo = ({ version }) => {
   const [dias, setDias] = useState(''); const [d, cargar] = useDatos('ad_embudo', { dias });
   useEffect(() => { if (version) cargar(); }, [version, cargar]);
-  const f = d?.filas || []; const total = (k) => f.reduce((a, x) => a + Number(x[k]), 0);
-  const fila = (n, x) => <><td className="py-2 pr-4">{n}</td>{['contactos', 'toco_ahora', 'agendo'].map((k) => <td key={k} className="pr-4 text-right tabular-nums">{x(k)}</td>)}</>;
+  const f = (d?.filas || []).map((x) => ({ ...x, falta: x.contactos - x.agendo })); const total = (k) => f.reduce((a, x) => a + Number(x[k]), 0);
+  const fila = (n, x) => <><td className="py-2 pr-4">{n}</td>{['contactos', 'agendo', 'falta'].map((k) => <td key={k} className="pr-4 text-right tabular-nums">{x(k)}</td>)}</>;
   return <Caja titulo="Interés por anuncio" extra={<select aria-label="Periodo" className="h-9 rounded-md border border-slate-300 bg-white px-2 text-sm" value={dias} onChange={(e) => setDias(e.target.value)}><option value="">Todo</option><option value="7">Últimos 7 días</option><option value="30">Últimos 30 días</option></select>}>
-    {!d ? <Vacio>Cargando…</Vacio> : !f.length ? <Vacio>Todavía nadie ha dejado sus datos en este periodo.</Vacio> : <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="text-left text-slate-500"><tr><th className="py-2 pr-4 font-medium">Anuncio</th>{['Dejaron sus datos', 'Tocaron «Ver a un médico ahora»', 'Eligieron horario'].map((h) => <th key={h} className="pr-4 font-medium text-right">{h}</th>)}</tr></thead>
+    {!d ? <Vacio>Cargando…</Vacio> : !f.length ? <Vacio>Todavía nadie ha dejado sus datos en este periodo.</Vacio> : <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="text-left text-slate-500"><tr><th className="py-2 pr-4 font-medium">Anuncio</th>{['Dejaron sus datos', 'Eligieron horario', 'Falta horario'].map((h) => <th key={h} className="pr-4 font-medium text-right">{h}</th>)}</tr></thead>
       <tbody className="divide-y divide-slate-100">{f.map((x) => <tr key={x.campana}>{fila(x.campana || 'Sin anuncio', (k) => x[k])}</tr>)}</tbody><tfoot><tr className="border-t border-slate-300 font-bold">{fila('Total', total)}</tr></tfoot></table></div>}
-    <p className="text-xs text-slate-500 mt-2">Cuenta personas por correo, sin las marcadas como prueba. Incluye a quien después canceló.</p></Caja>;
+    <p className="text-xs text-slate-500 mt-2">Cuenta personas por celular, sin las marcadas como prueba. Incluye a quien después canceló.</p></Caja>;
 };
 // Cancel or move one booked visit. The patient gets an email either way.
 const Cita = ({ c, cargar }) => {
@@ -47,6 +47,12 @@ const Cita = ({ c, cargar }) => {
 };
 const Prueba = ({ x, id, luego }) => <label className="flex items-center gap-1.5 text-xs text-slate-500 whitespace-nowrap"><input type="checkbox" checked={!!x.es_prueba} onChange={(e) => hacer('ad_prueba', { ...id, es_prueba: e.target.checked }, e.target.checked ? 'Marcado como prueba' : 'Vuelve a contar', luego)} />Prueba</label>;
 
+// Left name and phone on /consulta and never picked a time: the pharmacy calls them. One row per phone, tests out.
+const PorLlamar = ({ contactos, cargar }) => {
+  const vistos = new Set(); const f = contactos.filter((x) => !x.es_prueba && !x.inicio_consulta && !vistos.has(x.telefono) && vistos.add(x.telefono)); const nuevos = f.filter((x) => !x.gestion).length;
+  return <Caja titulo={`Por llamar: dejaron sus datos y no han elegido horario${f.length ? ` (${f.length})` : ''}`}>{!f.length ? <Vacio>Nadie pendiente por ahora.</Vacio> : <><p className="text-sm text-slate-600 mb-1">{nuevos ? `${nuevos} sin marcar.` : 'Todos están marcados.'} Toca el celular para llamar.</p><ul className="divide-y divide-slate-100 text-sm">{f.map((x) => <li key={x.id} className="py-3 flex flex-wrap items-center gap-x-6 gap-y-1"><span className="min-w-[160px] flex-1"><b className="text-slate-900">{x.nombre}</b><a className="block text-base font-medium text-[#1E2A8A] hover:underline tabular-nums" href={`tel:+52${x.telefono}`}>{x.telefono}</a></span><span className="min-w-[150px] text-slate-600">{x.origen?.utm_campaign ? `Anuncio: ${x.origen.utm_campaign}` : 'Sin anuncio'}<span className="block text-xs text-slate-500">{fechaHora(x.created_at)}</span></span><GestionCita c={x} cargar={cargar} id={{ lead: x.id }} opciones={GESTION.slice(0, 2)} /></li>)}</ul></>}</Caja>;
+};
+
 const ESTADO = { lista: 'Registrado', espera: 'En espera', sin_medico: 'Nadie aceptó', agendada: 'Agendada', aceptada: 'En consulta', completada: 'Terminada', cancelada: 'Cancelada' };
 const Consultas = () => {
   const [d, traer] = useDatos('ad_consultas'); const [m] = useDatos('ad_medicos'); const [version, setVersion] = useState(0);
@@ -55,11 +61,12 @@ const Consultas = () => {
   if (!d) return <Vacio>Cargando…</Vacio>;
   const activos = [...(m?.medicos || []).filter((x) => x.estado === 'aprobado'), ...(m?.otros || []).filter((x) => x.activo)];
   return <div className="space-y-4">
+    <PorLlamar contactos={d.contactos} cargar={cargar} />
     <Embudo version={version} />
     <Caja titulo="Consultas">{!d.consultas.length ? <Vacio>Todavía no hay consultas.</Vacio> : <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="text-left text-slate-500"><tr>{['Paciente', 'Motivo', 'Estado', 'Médico', 'Fecha', ''].map((h) => <th key={h} className="py-2 pr-4 font-medium">{h}</th>)}</tr></thead>
       <tbody className="divide-y divide-slate-100">{d.consultas.map((c) => <tr key={c.id}><td className="py-2 pr-4"><Link className="font-medium text-[#1E2A8A] hover:underline" to={`/admin/customers/${c.customer_id}`}>{c.paciente}</Link><span className="block text-xs text-slate-500">{c.telefono}</span></td><td className="pr-4">{c.oferta}</td><td className="pr-4 whitespace-nowrap">{c.estado === 'agendada' && c.por_confirmar ? <b className="text-amber-700">Por confirmar</b> : ESTADO[c.estado] || c.estado}{c.datos_pendientes && c.estado !== 'cancelada' && <span className="block text-xs text-slate-600">Faltan datos y consentimientos</span>}{['correo_paciente', 'correo_admin'].filter((k) => c[k] === 'fallo').map((k) => <span key={k} className="block text-xs font-medium text-red-700">{k === 'correo_admin' ? 'No salió el correo a administradores' : 'No salió el correo al paciente'}</span>)}{c.seguimiento_de && <span className="block text-xs text-slate-500">Seguimiento</span>}{c.estado !== 'cancelada' && <GestionCita c={c} cargar={cargar} />}</td>
         <td className="pr-4">{c.estado === 'aceptada' ? c.medico : <select aria-label={`Médico de ${c.paciente}`} className="h-9 rounded-md border border-slate-300 bg-white px-2 max-w-[180px]" value={c.doctor_id || ''} onChange={(e) => e.target.value && window.confirm(c.por_confirmar && c.estado === 'agendada' ? '¿Confirmar la cita con este médico? El paciente recibirá el enlace para entrar.' : '¿Asignar este paciente a otro médico? El médico anterior dejará de ver su expediente.') && hacer('ad_asignar', { paciente: c.customer_id, medico: e.target.value }, 'Paciente asignado', cargar)}><option value="">Sin asignar</option>{c.doctor_id && !activos.some((x) => x.id === c.doctor_id) && <option value={c.doctor_id}>{c.medico}</option>}{activos.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}</select>}</td><td className="py-2 pr-4 whitespace-nowrap">{fechaHora(c.programada || c.created_at)}{c.estado === 'agendada' && <Cita c={c} cargar={cargar} />}</td><td><Prueba x={c} id={{ consulta: c.id }} luego={cargar} /></td></tr>)}</tbody></table></div>}</Caja>
-    <Caja titulo="Contactos de la página">{!d.contactos.length ? <Vacio>Aquí verás a quienes dejen sus datos.</Vacio> : <div className="overflow-x-auto"><table className="w-full text-sm"><tbody className="divide-y divide-slate-100">{d.contactos.map((x) => <tr key={x.id}><td className="py-2 pr-4 font-medium">{x.nombre}</td><td className="pr-4">{x.telefono}</td><td className="pr-4">{x.email}</td><td className="pr-4">{x.oferta}</td><td className="pr-4">{x.inicio_consulta ? 'Inició consulta' : 'Solo dejó datos'}</td><td className="pr-4">{x.origen?.utm_campaign}</td><td className="pr-4 whitespace-nowrap">{fechaHora(x.created_at)}</td><td><Prueba x={x} id={{ lead: x.id }} luego={cargar} /></td></tr>)}</tbody></table></div>}</Caja>
+    <Caja titulo="Contactos de la página">{!d.contactos.length ? <Vacio>Aquí verás a quienes dejen sus datos.</Vacio> : <div className="overflow-x-auto"><table className="w-full text-sm"><tbody className="divide-y divide-slate-100">{d.contactos.map((x) => <tr key={x.id}><td className="py-2 pr-4 font-medium">{x.nombre}</td><td className="pr-4">{x.telefono}</td><td className="pr-4">{x.email}</td><td className="pr-4">{x.oferta}</td><td className="pr-4">{x.inicio_consulta ? 'Eligió horario' : <b className="text-amber-700">Falta horario</b>}</td><td className="pr-4">{x.origen?.utm_campaign}</td><td className="pr-4 whitespace-nowrap">{fechaHora(x.created_at)}</td><td><Prueba x={x} id={{ lead: x.id }} luego={cargar} /></td></tr>)}</tbody></table></div>}</Caja>
     {d.facturas.length > 0 && <Caja titulo="Facturas solicitadas"><ul className="divide-y divide-slate-100 text-sm">{d.facturas.map((x) => <Factura key={x.id} x={x} cargar={cargar} />)}</ul></Caja>}
   </div>;
 };

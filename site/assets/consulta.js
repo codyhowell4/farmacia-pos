@@ -1,6 +1,7 @@
-// Farmacia Apolo — /consulta: day and time (reason known from the ad), then
-// contact, which already saves the request; then patient data and consents, and
-// the shared patient portal (telesalud.js). Clicks and steps: medida.js (own).
+// Farmacia Apolo — /consulta: name and phone (saved at once, so the pharmacy can
+// call), then day and time, then email, which saves the request; then patient data
+// and consents, and the shared patient portal (telesalud.js). The first screen is
+// in the page itself (site/pages/consulta.html). Clicks and steps: medida.js (own).
 // PRIVACY: nothing typed or chosen here is ever sent to Google or Meta. The
 // Meta pixel only reports PageView and Lead, unless cookies were rejected, and
 // never on a private link. Meta's script (fbevents.js) is NOT loaded.
@@ -9,37 +10,24 @@
   var C = window.APOLO_TELE, T = window.ApoloTele, M = window.ApoloMide, esc = T.esc, caja = document.getElementById('telesalud');
   var q = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
   var token = h.get('t') || '', vista = h.get('v') || '', origen = {};
-  // The ad (or the lead form's "continue" link) already says why they come:
-  // ?motivo= wins, then utm_campaign, then utm_content. Whole words, any case,
-  // accents and separators ignored; the first known word in the value counts.
-  var CLAVES = {
-    peso: 'peso obesidad sobrepeso adelgazar', cabello: 'cabello pelo caida calvicie alopecia hair', piel: 'piel acne espinillas manchas skin dermatologia',
-    hombre: 'masculina masculino hombre hombres ereccion erectil', cronicos: 'presion hipertension diabetes glucosa azucar cronicos cronico', general: 'gripe gripa resfriado resfrio tos garganta catarro fiebre',
-  };
-  var motivoDe = function (v) {
-    var w = String(v || '').replace(/([a-z])([A-Z])/g, '$1 $2').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z]+/), r = '';
-    w.some(function (x) { return x && Object.keys(CLAVES).some(function (k) { if (CLAVES[k].split(' ').indexOf(x) < 0) return false; r = k; return true; }); });
-    return r || (w.indexOf('general') >= 0 ? 'general' : '');
-  };
-  var pistas = ['motivo', 'utm_campaign', 'utm_content'].map(function (k) { return q.get(k); }), motivo = pistas.map(motivoDe).filter(Boolean)[0] || '';
+  var P = window.APOLO_PRIMERA; // reason from the ad, worked out in the page
   // The address keeps no parameters (campaign, reason, click ids, private
   // token): history, analytics and Meta must never see them.
   if (location.search || location.hash) history.replaceState(null, '', location.pathname);
   var leer = function (k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch (e) { return null; } };
   var guardar = function (k, v) { try { if (v == null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } };
-  if (q.get('nueva')) guardar('apolo_tele', null);
+  if (q.get('nueva')) { guardar('apolo_tele', null); guardar('apolo_lead', null); }
   if (q.get('prueba')) guardar('apolo_prueba', q.get('prueba') !== '0' || null); // ?prueba=1: marked as a test everywhere, for this tab
   var prueba = !!leer('apolo_prueba') || navigator.webdriver === true;
   // Campaign attribution stays with us: it goes only into our own lead record.
   // Kept for this tab so a reload does not lose it.
   ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content'].forEach(function (k) { if (q.get(k)) origen[k] = q.get(k).slice(0, 80); });
   if (Object.keys(origen).length) guardar('apolo_origen', origen); else origen = leer('apolo_origen') || {};
-  // Same for the reason. A new campaign address replaces the previous one.
-  if (pistas.some(Boolean)) guardar('apolo_motivo', motivo || null); else if (q.get('nueva')) guardar('apolo_motivo', null); else motivo = leer('apolo_motivo') || '';
+  if (P.nuevo) guardar('apolo_motivo', P.motivo || null); // same for the reason
   var privado = !!token || !!leer('apolo_tele');
 
   var api = T.cliente({ url: C.url, anon: C.anon });
-  var D = { config: null, inicio: null, oferta: motivo, datos: {}, dia: '', turno: '', hora: '', ahora: false, tocoAhora: false, intento: '' };
+  var D = { config: null, inicio: null, oferta: P.motivo, lead: leer('apolo_lead') || '', datos: {}, dia: '', turno: '', hora: '', ahora: false, nuevoLead: '', pedido: 0, intento: '' };
   M.iniciar({ campana: origen.utm_campaign, contenido: origen.utm_content, prueba: prueba, enlace: privado });
 
   // ── Meta pixel ────────────────────────────────────────────
@@ -49,7 +37,7 @@
   // Manager and would run next to a health form. The CSP blocks it.
   // Runs unless «Rechazar». Do not add parameters: Meta only learns "a visit" or "a contact".
 
-  var vivo = null;
+  var vivo = null, listo = null;
   function portal(t, v) {
     M.parar(); document.body.classList.add('en-consulta'); caja.innerHTML = ''; window.scrollTo(0, 0);
     vivo = T.montar(caja, { url: C.url, anon: C.anon, pk: C.pk, appUrl: C.appUrl, token: t, vista: v, completar: function (c) { return completar(t, c); } });
@@ -60,11 +48,12 @@
   var pantalla = function (html, paso) { document.body.classList.add('en-consulta'); caja.innerHTML = html; window.scrollTo(0, 0); var t = caja.querySelector('h2'); if (t) { t.tabIndex = -1; t.focus({ preventScroll: true }); } if (paso) M.paso(paso); };
   var error = '<div class="ts-error" role="alert" hidden></div>';
   var EMERGENCIA = '<p class="ts-nota">Si es una emergencia, llama al 911.</p>';
+  if (P.pendiente) { var bp = caja.querySelector('.ts-btn'); bp.disabled = false; bp.textContent = 'Consulta gratis'; }
   var primera = caja.innerHTML; // the first screen comes in the page itself
   var cual = function (slug) { return ((D.inicio || D.config).ofertas).find(function (o) { return o.slug === slug; }); };
   var selector = function () { return '<label class="ts-motivo"><span>Motivo</span><select name="oferta" required><option value="">Elige uno</option>' + D.inicio.ofertas.map(function (o) { return '<option value="' + esc(o.slug) + '"' + (o.slug === D.oferta ? ' selected' : '') + '>' + esc(o.nombre) + '</option>'; }).join('') + '</select></label>'; };
 
-  // 1. Day and time
+  // 2. Day and time (1, the contact, is in the page)
   var TZ = 'America/Mexico_City';
   var TURNOS = [['manana', 'Mañana', 6, 12], ['tarde', 'Tarde', 12, 19], ['noche', 'Noche', 19, 24], ['madrugada', 'Madrugada', 0, 6]];
   var diaDe = function (h) { return new Date(h).toLocaleDateString('en-CA', { timeZone: TZ }); };
@@ -84,40 +73,53 @@
       '<div class="ts-horas">' + deDia.filter(function (h) { return turnoDe(h) === D.turno; }).map(function (h) { return '<button type="button" data-hora="' + h + '" data-ev="hora_' + String(horaDe(h)).padStart(2, '0') + '">' + esc(T.hora(h)) + '</button>'; }).join('') + '</div><p class="ts-nota">Hora de la Ciudad de México.</p>';
     c.querySelector('.ts-dias').scrollLeft = x;
   }
-  function pasoHorario(aviso) {
-    document.body.classList.remove('en-consulta'); caja.innerHTML = primera; caja.querySelector('.ts-motivo').outerHTML = selector(); pintaHoras(aviso); window.scrollTo(0, 0); M.paso('horario');
-  }
-  async function pedirInicio(ya) {
-    for (var i = 0; ; i++) {
-      try { return await (i === 0 && ya ? ya : api('inicio')); } catch (e) { M.error('api:inicio:' + (e && (e.status || e.codigo) || e || 'red')); if (i >= 2) throw e; await new Promise(function (z) { setTimeout(z, 700 * (i + 1)); }); }
-    }
-  }
-  async function empezar(ya) {
-    try { D.inicio = await pedirInicio(ya); } catch (e) {
-      caja.querySelector('.ts-horarios').innerHTML = '<p>No pudimos cargar los horarios. Revisa tu internet e intenta de nuevo.</p><button type="button" class="ts-btn" data-reintentar data-ev="reintentar">Intentar de nuevo</button>'; return false;
+  var HORARIOS = '<div class="ts-horarios"><p class="ts-cargando">Buscando horarios…</p></div>';
+  async function pasoHorario(aviso) {
+    var t0 = performance.now(), n = (D.datos.nombre || '').split(' ')[0];
+    pantalla('<div class="ts-tarjeta ts-reserva"><p class="ts-ok" role="status">' + (n ? 'Gracias, ' + esc(n) + '. ' : '') + 'Ya tenemos tus datos.</p><h2>Elige día y hora</h2>' + HORARIOS + '<p class="ts-nota">Si ningún horario te queda, no te preocupes: te llamamos para encontrar uno.</p>' + (D.datos.telefono ? '<p class="ts-nota">Tu celular: <b>' + esc(D.datos.telefono) + '</b> <button type="button" class="ts-liga" data-corregir data-ev="corregir_contacto">Corregir</button></p>' : '') + EMERGENCIA + '</div>');
+    var c = caja.querySelector('.ts-horarios'); if (Date.now() - D.pedido > 300000) listo = null;
+    if (!D.inicio || Date.now() - D.pedido > 300000) {
+      try { D.inicio = await (listo || pedir()); } catch (e) {
+        if (!c.isConnected) return; M.paso('horario'); M.error('api:inicio:' + (e && (e.codigo || e.status) || 'red'));
+        c.innerHTML = '<p>No pudimos cargar los horarios. Tus datos ya quedaron guardados: te llamamos para agendar, o inténtalo de nuevo.</p><button type="button" class="ts-btn" data-reintentar data-ev="reintentar">Intentar de nuevo</button>'; return;
+      } finally { listo = null; }
+      if (!c.isConnected) return;
     }
     if (D.oferta && !cual(D.oferta)) D.oferta = '';
-    if (!D.inicio.activo) { sinServicio(); return false; }
-    if (!caja.querySelector('.ts-reserva')) return true;
-    caja.querySelector('.ts-motivo').outerHTML = selector(); pintaHoras(); M.carga('horarios'); M.paso('horario'); return true;
+    if (!D.inicio.activo || !D.inicio.horarios.length && D.inicio.con_cita) return sinHorarios();
+    if (!D.inicio.con_cita) c.insertAdjacentHTML('afterend', '<button type="button" class="ts-btn ts-claro" data-ahora data-ev="ver_medico_ahora">Ver a un médico ahora</button>'); // only with doctors attending
+    pintaHoras(aviso); M.carga('horarios', t0); M.paso('horario'); // how long they waited after sending the contact
+  }
+  function sinHorarios() {
+    pantalla('<div class="ts-tarjeta"><h2>Recibimos tus datos</h2><p>En este momento no hay horarios abiertos. Te llamamos para agendar tu consulta.</p>' + EMERGENCIA + '<a class="ts-btn ts-claro" href="/sitio/consulta-en-sucursal">Ver consulta en sucursal</a></div>');
+  }
+  // Asked for as soon as the page opens; tries again on its own. What the visitor sees decides if it is an error.
+  function pedir() {
+    D.pedido = Date.now(); var ya = window.APOLO_INICIO; window.APOLO_INICIO = null;
+    return (async function () {
+      for (var i = 0; ; i++) {
+        try { return await (ya && i === 0 ? ya : api('inicio')); } catch (e) { if (i >= 2) throw e; await new Promise(function (z) { setTimeout(z, 700 * (i + 1)); }); }
+      }
+    })();
   }
 
-  // 2. Contact. Sending it saves the request with the time.
-  var cita = function (h) { var d = T.dia(h); return d.charAt(0).toUpperCase() + d.slice(1) + ', ' + T.hora(h); };
+  // 1 again, to correct the name or phone
   function pasoContacto() {
-    var d = D.datos;
-    pantalla('<form class="ts-tarjeta" data-paso="contacto" novalidate><h2>' + (D.ahora ? '¿Cómo te contactamos?' : '¿Dónde te confirmamos tu cita?') + '</h2>' +
-      '<div class="ts-cita-elegida"><div><b>' + (D.ahora ? 'Consulta lo antes posible' : esc(cita(D.hora))) + '</b>' + (D.oferta ? '<span>' + esc(cual(D.oferta).nombre) + '</span>' : '') + '</div><button type="button" class="ts-texto" data-cambiar data-ev="cambiar_horario">Cambiar</button></div>' + (D.oferta ? '' : selector()) +
-      '<label class="ts-campo"><span>Nombre completo</span><input name="nombre" autocomplete="name" required value="' + esc(d.nombre) + '"></label><label class="ts-campo"><span>Celular (10 dígitos)</span><input name="telefono" type="tel" inputmode="numeric" autocomplete="tel-national" required value="' + esc(d.telefono) + '"></label><label class="ts-campo"><span>Correo</span><input name="email" type="email" autocomplete="email" required value="' + esc(d.email) + '"></label>' +
-      '<label class="ts-trampa" aria-hidden="true">Sitio web<input name="sitio_web" tabindex="-1" autocomplete="off"></label>' + error + '<button class="ts-btn" data-ev="enviar_contacto">' + (D.ahora ? 'Continuar' : 'Pedir mi cita') + '</button>' +
-      '<p class="ts-nota">Usaremos tus datos para darte la consulta. Lee nuestro <a href="/aviso-de-privacidad" target="_blank">aviso de privacidad</a>.</p></form>', 'contacto');
+    document.body.classList.remove('en-consulta'); caja.innerHTML = primera; window.scrollTo(0, 0); var f = caja.querySelector('form');
+    f.nombre.value = D.datos.nombre || ''; f.telefono.value = D.datos.telefono || ''; f.nombre.focus({ preventScroll: true }); M.paso('contacto');
+  }
+
+  // 3. Email. Sending it saves the request with the time.
+  var cita = function (h) { var d = T.dia(h); return d.charAt(0).toUpperCase() + d.slice(1) + ', ' + T.hora(h); };
+  function pasoCorreo() {
+    pantalla('<form class="ts-tarjeta" data-paso="correo" novalidate><h2>Falta tu correo</h2>' +
+      '<div class="ts-cita-elegida"><div><b>' + (D.ahora ? 'Consulta lo antes posible' : esc(cita(D.hora))) + '</b></div><button type="button" class="ts-texto" data-cambiar data-ev="cambiar_horario">Cambiar</button></div>' +
+      '<label class="ts-campo"><span>Correo</span><input name="email" type="email" autocomplete="email" required value="' + esc(D.datos.email) + '"></label>' + selector() +
+      error + '<button class="ts-btn" data-ev="enviar_contacto">' + (D.ahora ? 'Continuar' : 'Pedir mi cita') + '</button><p class="ts-nota">Te mandamos ahí el enlace para entrar a tu consulta.</p></form>', 'correo');
     pedirConfig().catch(function () {}); // the next step's documents, meanwhile
   }
-  function sinServicio() {
-    pantalla('<form class="ts-tarjeta" data-paso="lista" novalidate><h2>Déjanos tus datos</h2><p>En este momento no hay consultas por video. Te escribimos en cuanto podamos atenderte.</p><label class="ts-campo"><span>Nombre completo</span><input name="nombre" autocomplete="name" required></label><label class="ts-campo"><span>Celular (10 dígitos)</span><input name="telefono" type="tel" inputmode="numeric" autocomplete="tel-national" required></label><label class="ts-campo"><span>Correo</span><input name="email" type="email" autocomplete="email" required></label><label class="ts-trampa" aria-hidden="true">Sitio web<input name="sitio_web" tabindex="-1" autocomplete="off"></label>' + error + '<button class="ts-btn" data-ev="enviar_contacto">Enviar</button><p class="ts-nota">Lee nuestro <a href="/aviso-de-privacidad" target="_blank">aviso de privacidad</a>.</p>' + EMERGENCIA + '</form>', 'contacto');
-  }
 
-  // 3. Patient data and consents, on a request that is already saved.
+  // 4. Patient data and consents, on a request that is already saved.
   var pidiendo = null;
   var pedirConfig = function () { pidiendo = pidiendo || api('config').then(function (c) { D.config = c; return c; }).catch(function (e) { pidiendo = null; throw e; }); return pidiendo; };
   async function completar(t, c) { // from the private link or after a reload
@@ -140,33 +142,34 @@
   var edad = function (s) { var p = s.split('-').map(Number), n = new Date(), a = n.getFullYear() - p[0]; if (n.getMonth() + 1 < p[1] || (n.getMonth() + 1 === p[1] && n.getDate() < p[2])) a--; return a; };
   var MENOR = 'La consulta por video es para mayores de 18 años. Te esperamos en sucursal.';
   var valida = function (campo, m) { M.error('valida:' + campo); var x = caja.querySelector('[name=' + campo + ']'); if (x) x.focus({ preventScroll: true }); var e = new Error(m); e.visto = true; throw e; };
-  function contacto(d) {
-    d.nombre = d.nombre.trim().replace(/\s+/g, ' '); D.datos = { nombre: d.nombre, telefono: d.telefono, email: d.email };
-    if (d.nombre.split(' ').length < 2) valida('nombre', 'Escribe tu nombre y apellido');
-    if (d.telefono.replace(/\D/g, '').slice(-10).length !== 10) valida('telefono', 'Escribe los 10 dígitos de tu celular');
-    if (!/^\S+@\S+\.\S+$/.test(d.email.trim())) valida('email', 'Revisa tu correo');
-  }
   function enviado() { if (window.APOLO_META) window.APOLO_META('Lead'); if (window.apoloTrack) window.apoloTrack('generate_lead', { button_location: 'consulta_video' }); }
   var nuevoIntento = function () { return window.crypto && crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, function (c) { return (+c ^ Math.random() * 16 >> +c / 4).toString(16); }); };
 
   var ENVIO = {
     contacto: async function (d) {
-      D.oferta = d.oferta || D.oferta; if (!D.oferta) valida('oferta', 'Elige el motivo de tu consulta');
-      contacto(d);
+      d.nombre = d.nombre.trim().replace(/\s+/g, ' ');
+      if (d.nombre.length < 2) valida('nombre', 'Escribe tu nombre');
+      if (!/^(52)?1?\d{10}$/.test(d.telefono.replace(/\D/g, ''))) valida('telefono', 'Escribe los 10 dígitos de tu celular');
+      d.telefono = d.telefono.replace(/\D/g, '').slice(-10);
+      D.datos = { nombre: d.nombre, telefono: d.telefono, email: D.datos.email }; D.nuevoLead = D.nuevoLead || nuevoIntento(); // same number if they tap again: one contact only
+      var primeraVez = !D.lead, r = await api('lead', { intento: D.lead || D.nuevoLead, acepta: true, origen: origen, sin_medir: M.rechazo(), prueba: prueba, nombre: d.nombre, telefono: d.telefono, sitio_web: d.sitio_web });
+      D.lead = r.lead; guardar('apolo_lead', r.lead); if (primeraVez && !d.sitio_web) { M.logro('contacto'); enviado(); }
+      pasoHorario();
+    },
+    correo: async function (d) {
+      D.oferta = d.oferta || ''; D.datos.email = d.email = d.email.trim();
+      if (!/^\S+@\S+\.\S+$/.test(d.email)) valida('email', 'Revisa tu correo');
+      if (!D.oferta) valida('oferta', 'Elige el motivo de tu consulta');
       D.intento = D.intento || nuevoIntento(); // same number if the answer gets lost and they tap again: one request only
       var r;
-      try { r = await api('reservar', { intento: D.intento, inicio: D.hora || undefined, ahora: D.ahora, toco_ahora: D.tocoAhora, oferta: D.oferta, origen: origen, sin_medir: M.rechazo(), prueba: prueba, nombre: d.nombre, telefono: d.telefono, email: d.email, sitio_web: d.sitio_web }); } catch (e) {
+      try { r = await api('reservar', { intento: D.intento, lead: D.lead, inicio: D.hora || undefined, ahora: D.ahora, toco_ahora: D.ahora, oferta: D.oferta, prueba: prueba, email: d.email }); } catch (e) {
+        if (e.codigo === 'CONTACTO') { D.lead = D.nuevoLead = ''; guardar('apolo_lead', null); pasoContacto(); throw e; }
         if (e.codigo !== 'HORARIO') throw e;
-        M.error('api:reservar:horario_ocupado'); D.intento = ''; D.hora = ''; D.inicio = await pedirInicio(); pasoHorario('Ese horario se acaba de ocupar. Elige otro; tus datos siguen aquí.'); return;
+        M.error('api:reservar:horario_ocupado'); D.intento = ''; D.hora = ''; D.inicio = null; pasoHorario('Ese horario se acaba de ocupar. Elige otro; tus datos siguen aquí.'); return;
       }
-      if (!r.t) { pantalla('<div class="ts-tarjeta"><h2>Recibimos tus datos</h2></div>'); return; }
-      M.logro('reserva'); enviado(); D.t = r.t; D.intento = ''; guardar('apolo_tele', r.t);
+      M.logro('reserva'); D.t = r.t; D.intento = ''; guardar('apolo_tele', r.t); guardar('apolo_lead', null);
       try { await pedirConfig(); } catch (e) { return portal(r.t, ''); } // saved anyway: they can finish from their link
       pasoDatos();
-    },
-    lista: async function (d) { // service off or no doctors: contact only
-      contacto(d); await api('lead', { oferta: D.oferta || null, origen: origen, sin_medir: M.rechazo(), prueba: prueba, nombre: d.nombre, telefono: d.telefono, email: d.email, sitio_web: d.sitio_web }); M.logro('contacto'); enviado();
-      pantalla('<div class="ts-tarjeta"><h2>Recibimos tus datos</h2><p>Te escribiremos por correo o a tu celular en cuanto podamos atenderte.</p>' + EMERGENCIA + '<a class="ts-btn ts-claro" href="/sitio/consulta-en-sucursal">Ver consulta en sucursal</a></div>');
     },
     datos: async function (d) {
       var c = {}; D.config.consentimientos.forEach(function (x) { c[x.type] = !!d['c_' + x.type]; });
@@ -189,17 +192,13 @@
     var x = function (s) { return e.target.closest(s); }, b;
     if ((b = x('[data-dia]'))) { D.dia = b.dataset.dia; D.turno = ''; return pintaHoras(); }
     if ((b = x('[data-turno]'))) { D.turno = b.dataset.turno; return pintaHoras(); }
-    if ((b = x('[data-hora]'))) { D.hora = b.dataset.hora; D.ahora = false; D.intento = ''; return pasoContacto(); }
-    if (x('[data-cambiar]')) { var f = caja.querySelector('form'); D.datos = { nombre: f.nombre.value, telefono: f.telefono.value, email: f.email.value }; return pasoHorario(); }
+    if ((b = x('[data-hora]'))) { D.hora = b.dataset.hora; D.ahora = false; D.intento = ''; return pasoCorreo(); }
+    if (x('[data-cambiar]')) { var f = caja.querySelector('form'); D.datos.email = f.email.value; D.oferta = f.oferta.value; return pasoHorario(); }
+    if (x('[data-corregir]')) return pasoContacto();
     if (x('[data-despues]')) return portal(D.t, '');
-    if (x('[data-reintentar]')) { caja.querySelector('.ts-horarios').innerHTML = '<p class="ts-cargando">Buscando horarios…</p>'; return empezar(); }
-    if ((b = x('[data-ahora]'))) {
-      b.disabled = true; if (!D.inicio) { try { await listo; } catch (y) { /* shown on screen */ } } if (b.isConnected) b.disabled = false; if (!D.inicio || !D.inicio.activo) return;
-      D.tocoAhora = true;
-      if (!D.inicio.con_cita) { D.ahora = true; D.hora = ''; D.intento = ''; return pasoContacto(); }
-      pintaHoras('Por ahora atendemos con cita. Elige el horario más cercano y te contactamos para confirmarlo.'); caja.scrollIntoView({ block: 'start', behavior: 'smooth' }); return;
-    }
-    if ((b = x('[data-motivo]'))) { D.oferta = b.dataset.motivo; var s = caja.querySelector('[name=oferta]'); if (s) s.value = D.oferta; caja.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+    if (x('[data-reintentar]')) return pasoHorario();
+    if (x('[data-ahora]')) { D.ahora = true; D.hora = ''; D.intento = ''; return pasoCorreo(); }
+    if ((b = x('[data-motivo]'))) { D.oferta = b.dataset.motivo; guardar('apolo_motivo', D.oferta); P.titulo(D.oferta); window.scrollTo({ top: 0, behavior: 'smooth' }); var i = caja.querySelector('[name=nombre]'); if (i) i.focus({ preventScroll: true }); }
   });
   document.addEventListener('change', function (e) {
     if (e.target.name === 'oferta') { D.oferta = e.target.value; return; }
@@ -211,14 +210,17 @@
   });
 
   if (token) guardar('apolo_tele', token);
-  var t0 = token || leer('apolo_tele'), listo = null;
+  var t0 = token || leer('apolo_tele');
   if (t0) {
     if (vista !== 'datos') return portal(t0, vista);
     document.body.classList.add('en-consulta'); caja.innerHTML = '<p class="ts-cargando">Cargando…</p>';
     api('estado', { t: t0 }).then(function (r) { return r.consulta && r.consulta.datos_pendientes ? completar(t0, r.consulta) : portal(t0, ''); }).catch(function () { portal(t0, ''); });
     return;
   }
-  if (D.oferta) caja.querySelector('[name=oferta]').value = D.oferta;
   if (prueba && !navigator.webdriver) caja.insertAdjacentHTML('beforebegin', '<p class="ts-prueba">Modo de prueba: esta visita no cuenta.</p>');
-  listo = empezar(window.APOLO_INICIO);
+  listo = pedir(); listo.catch(function () {}); // shown, if it fails, when they get to the times
+  if (D.lead) return void pasoHorario(); // reload after leaving the contact
+  M.paso('contacto'); P.listo = true;
+  caja.querySelectorAll('input').forEach(function (i) { if (i.value) i.dispatchEvent(new Event('input', { bubbles: true })); }); // typed before this script arrived
+  if (P.pendiente) caja.querySelector('.ts-btn').click(); // tapped before this script arrived
 })();

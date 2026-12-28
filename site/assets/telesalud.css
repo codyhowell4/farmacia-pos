@@ -49,11 +49,17 @@
 .ts-chat{display:flex;flex-direction:column;gap:8px;max-height:50vh;overflow-y:auto}.ts-chat>div{align-self:flex-start;max-width:85%;background:var(--cl);border-radius:16px;padding:10px 14px}.ts-chat>.mio{align-self:flex-end;background:var(--az);color:#fff}.ts-chat p{white-space:pre-wrap;overflow-wrap:anywhere}.ts-chat small{opacity:.75}
 .ts-toast{position:fixed;z-index:90;left:50%;top:20px;transform:translateX(-50%);background:#141B5E;color:#fff;font-weight:700;border-radius:14px;padding:14px 20px;max-width:calc(100vw - 32px);box-shadow:0 12px 32px rgba(20,27,94,.3)}
 /* Booking: first screen */
-.ts-reserva{display:flex;flex-direction:column;gap:12px}.ts-reserva .ts-horarios{min-height:334px;display:flex;flex-direction:column;gap:10px}
+.ts-reserva{display:flex;flex-direction:column;gap:12px}.ts-reserva .ts-horarios{display:flex;flex-direction:column;gap:10px}
 .ts-motivo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px}.ts-motivo select{flex:1;min-width:0;min-height:44px;border:1.5px solid #B9C2DB;border-radius:12px;padding:8px 10px;font:inherit;font-size:16px;font-weight:600;color:var(--az);background:#fff}
 .ts-turnos{display:flex;gap:4px;background:var(--cl);border-radius:12px;padding:4px}.ts-turnos button{flex:1 1 auto;min-height:40px;border:0;border-radius:9px;background:none;color:var(--mu);font:inherit;font-size:14px;font-weight:700;cursor:pointer;padding:0 4px}.ts-turnos button[aria-pressed=true]{background:#fff;color:var(--az);box-shadow:0 1px 4px rgba(20,27,94,.18)}
 .ts-reserva .ts-horas{grid-template-columns:repeat(3,1fr);max-height:none;overflow:visible;margin:0;padding:0}.ts-reserva .ts-horas button{padding:8px 4px;color:var(--az)}
 .ts-cita-elegida{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#EEF1FC;border-radius:14px;padding:12px 16px}.ts-cita-elegida b{color:var(--az);font-size:17px;display:block}.ts-cita-elegida span{color:var(--mu);font-size:15px}
+/* First screen: name and phone */
+.ts-primero.ts-primero{gap:12px}.ts-lema{font-size:16px;color:var(--mu)}.ts-primero .ts-nota{font-size:14px;line-height:1.45}.ts-primero .ts-nota a{display:inline!important;min-height:0!important;padding:0!important;font-size:inherit!important;color:var(--az);font-weight:700}
+/* phones: button and acceptance line above the cookie notice, also inside the Facebook and Instagram apps */
+@media(max-width:899px){body:not(.en-consulta) .tc-hero{padding-top:10px!important}body:not(.en-consulta) .tc-hero>div{gap:10px}.tc-hero .tc-form:has(.ts-primero){padding:14px 16px}.ts-primero.ts-primero{gap:9px}.ts-primero .ts-campo{gap:3px}.ts-primero .ts-campo input{min-height:48px;padding:8px 14px}.ts-primero .ts-btn.ts-enorme{min-height:58px}.ts-primero .ts-nota{font-size:13.5px!important}body:has(.ts-primero) .ck-banner{padding:9px 12px!important}}
+@media(max-width:899px) and (max-height:620px){.ts-lema{display:none}}
+@media(max-width:899px) and (max-height:440px){body:has(.ts-primero input:focus) .ck-banner{display:none}} /* keyboard open */
 /* Booking steps */
 .ts-paso{color:var(--az);font-weight:800;font-size:15px}
 .ts-motivos{display:grid;gap:10px}.ts-motivos button{text-align:left;border:1.5px solid #B9C2DB;background:#fff;border-radius:16px;padding:16px 18px;font:inherit;color:var(--tx);cursor:pointer;min-height:64px}.ts-motivos b{display:block;font-size:17px}.ts-motivos span{color:var(--mu);font-size:15px}.ts-motivos button:hover{border-color:var(--az);background:#EEF1FC}
@@ -69,7 +75,7 @@ body.en-consulta .solo-info{display:none!important}
 .tc-hero .solo-info p{color:#D4D9F5;font-size:19px;line-height:1.55;margin:16px 0 0;max-width:34em}
 .tc-hero .tc-form{background:#fff;border-radius:24px;padding:24px;width:100%;max-width:none}
 @media(min-width:900px){.tc-hero>div{grid-template-columns:1.15fr .85fr;gap:64px}}
-@media(max-width:899px){.tc-hero{padding:14px 12px 32px!important}.tc-hero>div{gap:14px}.tc-hero h1.tc-h1,.tc-hero .solo-info h1{font-size:clamp(18px,5.4vw,26px)!important;padding:0 4px}body:not(.en-consulta) .tc-hero .solo-info p{display:none}.tc-hero .tc-form{padding:18px 16px;border-radius:20px}}
+@media(max-width:899px){.tc-hero{padding:14px 12px 32px!important}.tc-hero>div{gap:14px}.tc-hero h1.tc-h1,.tc-hero .solo-info h1{font-size:clamp(23px,6.6vw,30px)!important;line-height:1.15;padding:0 4px}body:not(.en-consulta) .tc-hero .solo-info p{display:none}.tc-hero .tc-form{padding:18px 16px;border-radius:20px}}
 body.en-consulta .tc-hero{background:#F5F7FB;padding:28px 16px 64px;min-height:60vh}
 body.en-consulta .tc-hero>div{display:block}body.en-consulta .tc-hero .tc-form{background:none;padding:0;max-width:720px}
 .tc-sec{padding:clamp(48px,7vw,80px) 20px}.tc-sec>div{max-width:1120px;margin:0 auto}.tc-sec h2{margin:0 0 24px;font-size:clamp(27px,4vw,38px);line-height:1.15;font-weight:800;color:#141B3A;text-wrap:balance}

@@ -52,7 +52,7 @@ const dispositivoDe = (ua: string) => /iPad|Tablet|PlayBook|Silk|Android(?!.*Mob
 const navegadorDe = (ua: string) => /Instagram/i.test(ua) ? 'instagram' : /FBAN|FBAV|FB_IAB|FBIOS/i.test(ua) ? 'facebook' : 'normal';
 const evento = async (req: Request, b: J) => {
   if (!/^[0-9a-f-]{36}$/.test(String(b.s || '')) || !Array.isArray(b.ev) || BOTS.test(req.headers.get('user-agent') || '')) return { ok: true };
-  const ev = (b.ev as J[]).slice(0, 40).filter((x) => x && ['vista', 'paso', 'toque', 'campo', 'listo', 'intento', 'scroll', 'salida', 'error', 'carga', 'logro'].includes(x.t) && /^[a-z0-9_:./-]{1,80}$/.test(String(x.e)) && !/\d{7}/.test(x.e) && (x.t !== 'scroll' || ['25', '50', '75', '100'].includes(x.e)) && (!x.p || /^[a-z]{1,20}$/.test(x.p)))
+  const ev = (b.ev as J[]).slice(0, 40).filter((x) => x && ['vista', 'paso', 'toque', 'campo', 'listo', 'intento', 'scroll', 'salida', 'error', 'carga', 'logro'].includes(x.t) && /^[a-z0-9_:./-]{1,80}$/.test(String(x.e)) && !/\d{7}/.test(x.e) && !/^js:(:|navigation_performance_logger)/.test(x.e) && (x.t !== 'scroll' || ['25', '50', '75', '100'].includes(x.e)) && (!x.p || /^[a-z]{1,20}$/.test(x.p)))
     .map((x) => ({ t: x.t, e: x.e, p: x.p || '', ...(Number.isFinite(x.ms) ? { ms: Math.max(0, Math.min(600000, Math.round(x.ms))) } : {}) }));
   if (!ev.length) return { ok: true };
   const ua = req.headers.get('user-agent') || '', ref = String(b.r || '').toLowerCase();
@@ -63,7 +63,7 @@ const evento = async (req: Request, b: J) => {
   return { ok: true };
 };
 
-const guardarLead = async (req: Request, s: J, b: J, x: { nombre: string; telefono: string; email: string }) => {
+const guardarLead = async (req: Request, s: J, b: J, x: J) => {
   const o: J = {}; if (b.sin_medir !== true) { // cookies rejected: no campaign and no device on the record
     for (const k of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content']) if (b.origen?.[k]) o[k] = txt(b.origen[k], 80);
     o.dispositivo = dispositivoDe(req.headers.get('user-agent') || '');
@@ -71,11 +71,15 @@ const guardarLead = async (req: Request, s: J, b: J, x: { nombre: string; telefo
   const { data: of } = b.oferta ? await db.from('tele_offers').select('slug').eq('slug', txt(b.oferta, 30)).maybeSingle() : { data: null };
   return (ok(await db.from('tele_leads').insert({ org_id: s.org_id, ...x, oferta: of?.slug || null, origen: o, es_prueba: b.prueba === true }).select('id').single()) as J).id as string;
 };
-// Time + contact = the request is saved, before any patient data (completarDatos adds it later).
+// Contact (lead) + time + email = the request is saved, before any patient data (completarDatos adds it later).
 const reservar = async (req: Request, b: J) => {
   if (b.sitio_web) return { t: '', estado: 'agendada' }; // honeypot
+  // The contact was saved in the first step; its id is only known to that tab.
+  const dejo = b.lead ? (await db.from('tele_leads').select('id,nombre,telefono,es_prueba').eq('id', uuid(b.lead)).maybeSingle()).data : null;
+  exige(dejo || !b.lead, 'Escribe otra vez tu nombre y celular.', 409, 'CONTACTO');
+  if (dejo) b = { ...b, nombre: dejo.nombre, telefono: dejo.telefono, prueba: b.prueba === true || dejo.es_prueba };
   const id = uuid(b.intento), nombre = txt(b.nombre, 120), email = correoValido(b.email), telefono = telValido(b.telefono);
-  exige(nombre.split(' ').length >= 2, 'Escribe tu nombre y apellido');
+  exige(dejo || nombre.split(' ').length >= 2, 'Escribe tu nombre y apellido');
   // The phone lost the answer and sent it again: same request, not a second one.
   const { data: previa } = await db.from('tele_consults').select('id,email,telefono,estado,programada').eq('id', id).maybeSingle();
   if (previa) { exige(previa.email === email && previa.telefono === telefono, 'Actualiza la página e intenta de nuevo.', 409); return { t: await hacerToken('n', id), estado: previa.estado, programada: previa.programada }; }
@@ -85,7 +89,8 @@ const reservar = async (req: Request, b: J) => {
   const cuando = b.ahora === true ? null : new Date(String(b.inicio)); exige(!cuando || !Number.isNaN(cuando.getTime()), 'Elige un horario');
   exige(cuando || !s.modo_sin_medico, 'Por ahora atendemos con cita. Elige un horario.', 409);
   if (cuando) exige((ok(await db.rpc('tele_slots_publicos', { p_org: s.org_id }).limit(5000)) as J[]).some((x) => Date.parse(x.inicio) === cuando.getTime()), 'Ese horario se acaba de ocupar. Elige otro.', 409, 'HORARIO');
-  const lead = await guardarLead(req, s, b, { nombre, telefono, email });
+  if (dejo) ok(await db.from('tele_leads').update({ email, oferta: of.slug, es_prueba: b.prueba }).eq('id', dejo.id).select('id'));
+  const lead = dejo?.id || await guardarLead(req, s, b, { nombre, telefono, email });
   const cli = ok(await db.from('customers').insert({ org_id: s.org_id, full_name: nombre, email, phone: telefono, notes: 'Registro por telesalud' }).select('id').single()) as J;
   const token = await hacerToken('n', id), ya = new Date().toISOString();
   ok(await db.from('tele_consults').insert({ id, org_id: s.org_id, token_hash: await sha256(token), lead_id: lead, oferta: of.slug, customer_id: cli.id, email, telefono, ubicacion: '', datos_pendientes: true, es_prueba: b.prueba === true, paciente_visto_at: ya, toco_ahora_at: b.ahora === true || b.toco_ahora === true ? ya : null }).select('id'));
@@ -101,16 +106,25 @@ const reservar = async (req: Request, b: J) => {
   return { t: token, estado: n.estado, programada: n.programada };
 };
 
+// First step of /consulta: name and phone, saved at once so the pharmacy can call.
 const lead = async (req: Request, b: J) => {
   if (b.sitio_web) return { lead: crypto.randomUUID() }; // honeypot
-  await limite('tele-lead', ipDe(req), 10, 15);
+  await limite('tele-lead', ipDe(req), 40, 15); // mobile carriers share one address between many people
   const s = await ajustes();
-  const nombre = txt(b.nombre, 120), email = correoValido(b.email), telefono = telValido(b.telefono);
-  exige(nombre.length >= 3, 'Escribe tu nombre');
-  const l = { id: await guardarLead(req, s, b, { nombre, telefono, email }) };
+  const nombre = txt(b.nombre, 120), email = b.email ? correoValido(b.email) : null, telefono = telValido(b.telefono);
+  exige(nombre.length >= 2, 'Escribe tu nombre');
+  // Sent again (lost answer) or corrected from the next step: same row.
+  const id = b.intento ? uuid(b.intento) : crypto.randomUUID();
+  if ((await db.from('tele_leads').select('id').eq('id', id).maybeSingle()).data) {
+    const { data: usado } = await db.from('tele_consults').select('id').eq('lead_id', id).limit(1).maybeSingle();
+    if (!usado) ok(await db.from('tele_leads').update({ nombre, telefono }).eq('id', id).select('id'));
+    return { lead: id };
+  }
+  const { data: av } = b.acepta === true ? await db.from('consent_texts').select('version').eq('type', 'privacidad').eq('active', true).maybeSingle() : { data: null };
+  const l = { id: await guardarLead(req, s, b, { id, nombre, telefono, email, ...(b.acepta === true ? { acepto_at: new Date().toISOString(), aviso_version: av?.version || null } : {}) }) };
   const { count } = await db.from('tele_doctors').select('profile_id', { count: 'exact', head: true }).eq('estado', 'aprobado');
   if (!s.activo || (!count && !s.modo_sin_medico)) { // in no-doctor mode the admins hear about each booking instead
-    await correo(await correosAdmin(s), 'Nueva persona interesada en consulta por video', { titulo: 'Alguien dejó sus datos', parrafos: ['Todavía no hay médicos aprobados en telesalud, así que hay que contactarle.', `${nombre} · ${telefono} · ${email}`], boton: ['Abrir Telesalud', 'https://app.apolofarmacia.com.mx/admin/telesalud'], pie: 'Aviso interno.' });
+    await correo(await correosAdmin(s), 'Nueva persona interesada en consulta por video', { titulo: 'Alguien dejó sus datos', parrafos: ['Todavía no hay médicos aprobados en telesalud, así que hay que contactarle.', [nombre, telefono, email].filter(Boolean).join(' · ')], boton: ['Abrir Telesalud', 'https://app.apolofarmacia.com.mx/admin/telesalud'], pie: 'Aviso interno.' });
   }
   return { lead: l.id };
 };
