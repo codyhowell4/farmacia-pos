@@ -1,41 +1,44 @@
 // Farmacia Apolo — /consulta: contact, reason, quick screen, consents, then
 // the shared patient portal (telesalud.js).
 // PRIVACY: nothing typed or chosen here is ever sent to Google or Meta. The
-// Meta pixel only reports PageView and Lead, with cookies accepted, with
-// automatic events off, and never on a private link.
+// Meta pixel only reports PageView and Lead, with cookies accepted, and never
+// on a private link. Meta's script (fbevents.js) is NOT loaded: see meta().
 (function () {
   'use strict';
   var C = window.APOLO_TELE, T = window.ApoloTele, esc = T.esc, caja = document.getElementById('telesalud');
   var q = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
   var token = h.get('t') || '', vista = h.get('v') || '', motivo = q.get('motivo') || '', origen = {};
-  ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content'].forEach(function (k) { if (q.get(k)) origen[k] = q.get(k); });
-  // The private token and the reason never stay in the address bar (history,
-  // analytics and the pixel read the URL). fbclid stays: Meta made it.
-  var fb = q.get('fbclid');
-  history.replaceState(null, '', location.pathname + (fb ? '?fbclid=' + encodeURIComponent(fb) : ''));
+  // The address keeps no parameters (campaign, reason, click ids, private
+  // token): history, analytics and Meta must never see them.
+  if (location.search || location.hash) history.replaceState(null, '', location.pathname);
   var leer = function (k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch (e) { return null; } };
   var guardar = function (k, v) { try { if (v == null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } };
   if (q.get('nueva')) guardar('apolo_tele', null);
+  // Campaign attribution stays with us: it goes only into our own lead record.
+  // Kept for this tab so a reload does not lose it.
+  ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content'].forEach(function (k) { if (q.get(k)) origen[k] = q.get(k).slice(0, 80); });
+  if (Object.keys(origen).length) guardar('apolo_origen', origen); else origen = leer('apolo_origen') || {};
   var privado = !!token || !!leer('apolo_tele');
 
   var api = T.cliente({ url: C.url, anon: C.anon });
   var D = { config: null, lead: null, oferta: motivo, datos: {}, respuestas: {} };
 
   // ── Meta pixel ────────────────────────────────────────────
+  // Plain image request with fixed values instead of fbevents.js. That script
+  // takes its behaviour from Events Manager (automatic button events, form
+  // matching, page metadata, referrer), which this page cannot control, and
+  // it would run next to a health form. The CSP in public/_headers blocks it.
+  // Do not add parameters here: Meta only learns "a visit" or "a contact".
   var pixel = '';
+  function meta(evento) {
+    var img = new Image(); img.referrerPolicy = 'no-referrer';
+    img.src = 'https://www.facebook.com/tr?id=' + pixel + '&ev=' + evento + '&dl=' + encodeURIComponent('https://apolofarmacia.com.mx/consulta') + '&noscript=1';
+  }
   function cargarPixel() {
     var ok = false; try { ok = localStorage.getItem('apolo_cookies') === 'accepted'; } catch (e) { /* noop */ }
-    var id = D.config && D.config.meta_pixel_id;
-    if (pixel || !ok || !id || privado) return;
-    pixel = id;
-    /* eslint-disable */
-    !function (f, b, e, v, n, t, s) { if (f.fbq) return; n = f.fbq = function () { n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments) }; if (!f._fbq) f._fbq = n; n.push = n; n.loaded = !0; n.version = '2.0'; n.queue = []; t = b.createElement(e); t.async = !0; t.src = v; s = b.getElementsByTagName(e)[0]; s.parentNode.insertBefore(t, s) }(window, document, 'script', 'https://connect.facebook.net/en_US/fbevents.js');
-    /* eslint-enable */
-    window.fbq.disablePushState = true;
-    window.fbq('set', 'autoConfig', false, id); // no automatic clicks, forms or metadata
-    window.fbq('init', id);
-    window.fbq('track', 'PageView');
-    if (D.leadEnviado) window.fbq('track', 'Lead');
+    var id = String((D.config && D.config.meta_pixel_id) || '');
+    if (pixel || !ok || !/^\d{10,20}$/.test(id) || privado) return;
+    pixel = id; meta('PageView'); if (D.leadEnviado) meta('Lead');
   }
   document.addEventListener('apolo-cookies', cargarPixel);
 
@@ -83,7 +86,7 @@
       if (d.telefono.replace(/\D/g, '').slice(-10).length !== 10) throw new Error('Escribe los 10 dígitos de tu celular');
       if (!/^\S+@\S+\.\S+$/.test(d.email.trim())) throw new Error('Revisa tu correo');
       D.datos = d; D.lead = (await api('lead', Object.assign({ oferta: D.oferta || null, origen: origen }, d))).lead;
-      D.leadEnviado = true; if (pixel) window.fbq('track', 'Lead');
+      D.leadEnviado = true; if (pixel) meta('Lead');
       if (window.apoloTrack) window.apoloTrack('generate_lead', { button_location: 'consulta_video' });
       if (!D.config.activo || !D.config.hay_medicos) { pantalla('<div class="ts-tarjeta"><h2>Recibimos tus datos</h2><p>En este momento no hay médicos disponibles por video. Te escribiremos por correo o a tu celular en cuanto podamos atenderte.</p><p class="ts-nota">Si es una emergencia, llama al 911.</p><a class="ts-btn ts-claro" href="/sitio/consulta-en-sucursal">Ver consulta en sucursal</a></div>'); return; }
       if (D.oferta && oferta()) pasoPreguntas(); else pasoMotivo();

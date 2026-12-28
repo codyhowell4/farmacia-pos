@@ -27,7 +27,7 @@ videollamada → nota y receta firmada → paquete o carrito → pago → envío
 - Enlaces: `n.` (navegador que llenó el formulario, ve solo esa visita) y `c.` (solo por correo, ve el historial y puede ligar una cuenta).
 - Sin grabación. La transcripción (texto) requiere el ajuste, el permiso del paciente y el plan de pago de Daily.
 - WhatsApp a médicos: secretos `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`; plantilla `paciente_en_espera` (es_MX). Apagado hasta tenerlos.
-- Meta pixel: solo PageView y Lead, con cookies aceptadas, sin datos de salud ni en enlaces privados.
+- Meta pixel (1576151074275630, en Ajustes): solo PageView y Lead, con cookies aceptadas y nunca en enlaces privados. Se manda como imagen con dirección fija; `fbevents.js` NO se carga y la CSP lo bloquea, porque sus eventos y coincidencias automáticas se controlan desde Meta. Todos los parámetros (utm, motivo, fbclid) se quitan de la dirección; los utm se guardan solo en `tele_leads.origen`.
 - e.firma: la llave y la contraseña se quedan en el navegador; el servidor recibe la firma y la verifica. No se valida la cadena del SAT ni OCSP.
 
 ## Videoconsulta de pago anterior
