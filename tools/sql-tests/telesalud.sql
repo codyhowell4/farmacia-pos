@@ -61,13 +61,34 @@ do $$ begin perform tele_aceptar(pg_temp.id('con_pac2'), pg_temp.id('docA')); in
 exception when others then insert into t_res (prueba, ok, detalle) values ('un médico no toma dos consultas a la vez', sqlerrm = 'MEDICO_OCUPADO', sqlerrm); end $$;
 select tele_aceptar(pg_temp.id('con_pac2'), pg_temp.id('docB'));
 
+-- follow-up: required by the database before a person saves the note or ends the visit
+do $$ begin perform pg_temp.soy(pg_temp.id('docA')); insert into historia_clinica (org_id, customer_id, doctor_id, padecimiento_actual, created_by) values (pg_temp.id('org'), pg_temp.id('pac1'), pg_temp.id('docA'), 'x', pg_temp.id('docA')); insert into consulta_notes (org_id, appointment_id, customer_id, doctor_id, padecimiento_actual, diagnostico, plan, pronostico)
+  select org_id, id, customer_id, doctor_id, 'x', 'x', 'x', 'x' from appointments where customer_id = pg_temp.id('pac1'); insert into t_res (prueba, ok) values ('nota sin seguimiento se rechaza', false);
+exception when others then insert into t_res (prueba, ok, detalle) values ('nota sin seguimiento se rechaza', sqlerrm like 'Agenda la cita de seguimiento%', sqlerrm); end $$;
+do $$ begin perform pg_temp.soy(pg_temp.id('docA')); update appointments set status = 'completed' where customer_id = pg_temp.id('pac1'); insert into t_res (prueba, ok) values ('terminar sin seguimiento se rechaza', false);
+exception when others then insert into t_res (prueba, ok, detalle) values ('terminar sin seguimiento se rechaza', sqlerrm like 'Agenda la cita de seguimiento%', sqlerrm); end $$;
+select set_config('request.jwt.claims', '', true);
+do $$ declare r text; begin
+  begin insert into historia_clinica (org_id, customer_id, doctor_id, padecimiento_actual, created_by) values (pg_temp.id('org'), pg_temp.id('pac1'), pg_temp.id('docA'), 'x', pg_temp.id('docA')); insert into consulta_notes (org_id, appointment_id, customer_id, doctor_id, padecimiento_actual, diagnostico, plan, pronostico) select org_id, id, customer_id, doctor_id, 'x', 'x', 'x', 'x' from appointments where customer_id = pg_temp.id('pac1'); raise exception 'BIEN';
+  exception when others then r := sqlerrm; end; insert into t_res (prueba, ok, detalle) values ('el cierre automático (sin usuario) no se bloquea', r = 'BIEN', r); end $$;
+do $$ declare s uuid := gen_random_uuid(); t timestamptz := date_trunc('hour', now()) + interval '30 days'; begin
+  begin perform tele_agendar_seguimiento(pg_temp.id('con_pac1'), pg_temp.id('docB'), t, s, 'zs'); insert into t_res (prueba, ok) values ('otro médico no agenda el seguimiento', false);
+  exception when others then insert into t_res (prueba, ok, detalle) values ('otro médico no agenda el seguimiento', sqlerrm = 'NO_DISPONIBLE', sqlerrm); end;
+  insert into t_res (prueba, ok) select 'seguimiento: agendado, confirmado y con su médico', tele_agendar_seguimiento(pg_temp.id('con_pac1'), pg_temp.id('docA'), t, s, 'zs') = s;
+  insert into t_res (prueba, ok) select 'seguimiento: cita real', c.estado = 'agendada' and not c.por_confirmar and a.status = 'confirmed' and a.doctor_id = pg_temp.id('docA') and a.appointment_date = t from tele_consults c join appointments a on a.id = c.appointment_id where c.id = s;
+  insert into t_res (prueba, ok) select 'seguimiento: cambiar la hora no duplica', tele_agendar_seguimiento(pg_temp.id('con_pac1'), pg_temp.id('docA'), t + interval '1 day', gen_random_uuid(), 'zs2') = s and (select count(*) from tele_consults where seguimiento_de = pg_temp.id('con_pac1')) = 1;
+end $$;
+do $$ begin perform tele_agendar_seguimiento(pg_temp.id('con_pac2'), pg_temp.id('docB'), now() - interval '1 day', gen_random_uuid(), 'zs3'); insert into t_res (prueba, ok) values ('seguimiento: no en el pasado', false);
+exception when others then insert into t_res (prueba, ok, detalle) values ('seguimiento: no en el pasado', sqlerrm = 'YA_PASO', sqlerrm); end $$;
+insert into t_res (prueba, ok) select 'seguimiento: solo el servidor puede llamar la función', not has_function_privilege('authenticated', 'tele_agendar_seguimiento(uuid,uuid,timestamptz,uuid,text)', 'execute') and not has_function_privilege('anon', 'tele_agendar_seguimiento(uuid,uuid,timestamptz,uuid,text)', 'execute');
+
 -- doctor A writes historia, note, receta for their patient
 select pg_temp.soy(pg_temp.id('docA')); set local role authenticated;
 insert into historia_clinica (org_id, customer_id, doctor_id, padecimiento_actual, created_by) values (pg_temp.id('org'), pg_temp.id('pac1'), pg_temp.id('docA'), 'x', pg_temp.id('docA'));
 insert into consulta_notes (org_id, appointment_id, customer_id, doctor_id, padecimiento_actual, diagnostico, plan, pronostico, modality, created_by)
-  select pg_temp.id('org'), id, customer_id, doctor_id, 'x', 'x', 'x', 'x', 'video', doctor_id from appointments where customer_id = pg_temp.id('pac1');
+  select pg_temp.id('org'), id, customer_id, doctor_id, 'x', 'x', 'x', 'x', 'video', doctor_id from appointments where customer_id = pg_temp.id('pac1') and status <> 'confirmed';
 insert into prescriptions (org_id, customer_id, doctor_id, patient_name, prescription_number, created_by, appointment_id, medications)
-  select pg_temp.id('org'), pg_temp.id('pac1'), pg_temp.id('docA'), 'Paciente pac1', '', pg_temp.id('docA'), id, '[{"medication":"PRUEBA"}]' from appointments where customer_id = pg_temp.id('pac1');
+  select pg_temp.id('org'), pg_temp.id('pac1'), pg_temp.id('docA'), 'Paciente pac1', '', pg_temp.id('docA'), id, '[{"medication":"PRUEBA"}]' from appointments where customer_id = pg_temp.id('pac1') and status <> 'confirmed';
 insert into t_res (prueba, ok) select 'A ve su paciente, nota y receta',
   exists (select 1 from customers where id = pg_temp.id('pac1')) and exists (select 1 from consulta_notes where customer_id = pg_temp.id('pac1')) and exists (select 1 from prescriptions where customer_id = pg_temp.id('pac1'));
 insert into t_res (prueba, ok) select 'A no ve al paciente de B', not exists (select 1 from customers where id = pg_temp.id('pac2')) and not exists (select 1 from appointments where customer_id = pg_temp.id('pac2'));
@@ -80,7 +101,7 @@ do $$ begin perform * from tele_doctor_bank; insert into t_res (prueba, ok) valu
 do $$ begin update customers set email = 'otro@x' where id = pg_temp.id('pac1'); insert into t_res (prueba, ok) values ('A no cambia el correo del paciente', false); exception when others then insert into t_res (prueba, ok, detalle) values ('A no cambia el correo del paciente', true, sqlerrm); end $$;
 update customers set height = 170, medical_history = '{"alergias":[]}' where id = pg_temp.id('pac1');
 insert into t_res (prueba, ok) select 'A sí actualiza datos clínicos', height = 170 from customers where id = pg_temp.id('pac1');
-update appointments set status = 'completed', consulta_ended_at = now() where customer_id = pg_temp.id('pac1');
+update appointments set status = 'completed', consulta_ended_at = now() where customer_id = pg_temp.id('pac1') and status <> 'confirmed';
 reset role;
 select pg_temp.soy(pg_temp.id('docB')); set local role authenticated;
 insert into t_res (prueba, ok) select 'B no ve paciente, nota, receta ni historia de A', not exists (select 1 from customers where id = pg_temp.id('pac1')) and not exists (select 1 from consulta_notes where customer_id = pg_temp.id('pac1'))

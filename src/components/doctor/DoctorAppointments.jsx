@@ -911,7 +911,7 @@ const DoctorAppointments = () => {
                         >
                           <Activity className="w-4 h-4" />
                         </Button>
-                        {canConsult && (
+                        {canConsult && appt?.service !== 'telesalud' && (
                           <Button
                             size="sm"
                             className="bg-emerald-600 hover:bg-emerald-700 text-white h-8"
@@ -936,7 +936,7 @@ const DoctorAppointments = () => {
                         >
                           <Activity className="w-4 h-4" />
                         </Button>
-                        {canConsult && (
+                        {canConsult && appt?.service !== 'telesalud' && (
                           <Button
                             size="sm"
                             className="bg-cyan-600 hover:bg-cyan-700 text-white h-8"
@@ -948,6 +948,11 @@ const DoctorAppointments = () => {
                           </Button>
                         )}
                       </>
+                    )}
+                    {canConsult && appt?.service === 'telesalud' && ['confirmed', 'in_consulta'].includes(appt?.status) && (
+                      <Button size="sm" variant="outline" className="h-8" onClick={() => navigate('/doctor/telesalud')}>
+                        <Video className="w-3.5 h-3.5 mr-1" /> Atender en Telesalud
+                      </Button>
                     )}
                     {appt?.status === 'completed' && (
                       <Button

@@ -24,6 +24,8 @@ import HistoriaClinicaModal from './HistoriaClinicaModal';
 import PrintablePrescription from './PrintablePrescription';
 import { downloadPrescriptionPDF } from '@/lib/pdf';
 import { tryAutoSignReceta } from '@/lib/efirma';
+import { tele } from '@/lib/telesalud';
+import SeguimientoCampo, { enCdmx } from './SeguimientoCampo';
 import { toast } from 'sonner';
 
 const emptyMed = () => ({ medication: '', dosage: '', via: '', frequency: '', duration: '', notes: '' });
@@ -38,6 +40,8 @@ const NEGATED_SECTION_TEXT = {
   exploracion: 'No se realizó exploración física (declarado).',
   resultados: 'Sin resultados de estudios (declarado).',
   vitals: 'No se tomaron signos vitales (declarado).',
+  // Telesalud: vitals are optional, nothing to declare (NOM-004 6.2.2 "según se considere necesario")
+  vitalsTele: 'Sin signos vitales registrados en la consulta por video.',
 };
 
 // Labels for the consent documents that must be signed before saving any
@@ -90,6 +94,7 @@ const mergeVitals = (stored) => {
  */
 // `docked`: used beside the telesalud video call — the panel sits at the side,
 // doesn't block the page behind it and only closes with its own buttons.
+const MENOS_COMUNES = [['temperatura', 'Temperatura'], ['ta', 'Presión (T/A)'], ['fc', 'Frec. cardiaca'], ['fr', 'Frec. respiratoria'], ['so2', 'Oxígeno (SO2%)'], ['glicemia', 'Glicemia']];
 const VIGENCIAS = [['30', '30 días'], ['60', '60 días'], ['90', '90 días'], ['180', '6 meses']];
 const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConsents, docked = false, ubicacionPaciente = '' }) => {
   const { user } = useAuth();
@@ -136,6 +141,12 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
   const [rxPrinting, setRxPrinting] = useState(false);
   const [printRx, setPrintRx] = useState(null);
   const draftLoadedRef = useRef(false);
+  // Telesalud: values known before the visit, less common vitals and follow-up
+  const [conocidos, setConocidos] = useState(null);
+  const [masSignos, setMasSignos] = useState(false);
+  const [seguimiento, setSeguimiento] = useState({ fecha: '', hora: '' });
+  const [citaSeguimiento, setCitaSeguimiento] = useState(null);
+  const [faltaSeguimiento, setFaltaSeguimiento] = useState(false);
   // Set when the allergy-override dialog was triggered by «Guardar e imprimir
   // receta» — "Continuar de todas formas" reroutes to the rx-print flow.
   const rxPrintPendingRef = useRef(false);
@@ -186,6 +197,23 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
     setPrintRx(null);
     rxPrintPendingRef.current = false;
     draftLoadedRef.current = false;
+    setConocidos(null);
+    setMasSignos(false);
+    setSeguimiento({ fecha: '', hora: '' });
+    setCitaSeguimiento(null);
+    setFaltaSeguimiento(false);
+    if (appointment.service === 'telesalud') {
+      // Only fills blanks: a draft or a typed value always wins
+      tele('dr_ficha', { cita: appointment.id }).then((f) => {
+        const k = { edad: f.paciente?.edad, height_cm: f.talla?.valor, weight_kg: f.peso?.valor };
+        setConocidos(k);
+        if (appointment.status !== 'completed') {
+          setVitals((prev) => Object.fromEntries(Object.entries(prev).map(([c, v]) => [c, String(v ?? '').trim() || k[c] == null ? v : String(k[c])])));
+        }
+        setCitaSeguimiento(f.cita_seguimiento);
+        if (f.cita_seguimiento?.estado === 'agendada') setSeguimiento(enCdmx(new Date(f.cita_seguimiento.programada)));
+      }).catch((e) => toast.error(e.message));
+    }
     // NOM-004 6.1 gate: no prior consulta notes and no historia clínica →
     // the historia must be captured before the first nota de evolución.
     // Walk-ins (no customer_id) never reach this gate — they are blocked
@@ -247,6 +275,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
           setRxIndicaciones(p.rxIndicaciones || '');
           setTeleLocation(p.teleLocation || '');
           setTeleIdentity(!!p.teleIdentity);
+          if (p.seguimiento?.fecha) setSeguimiento((prev) => (prev.fecha ? prev : p.seguimiento));
           const hasMeds = draftMeds?.some(m => Object.values(m).some(v => (v || '').trim()));
           if (hasMeds || (p.rxIndicaciones || '').trim()) setShowRx(true);
         })
@@ -309,9 +338,9 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
   // credited to enfermería (_recorded_by); the doctor is credited as editor
   // (_edited_by) only when the prefilled values actually changed.
   const buildNoteVitals = (doctorName) => {
-    if (noVitals) return { _negated: NEGATED_SECTION_TEXT.vitals };
+    if (noVitals && !isTelesalud) return { _negated: NEGATED_SECTION_TEXT.vitals };
     const base = cleanedVitals();
-    if (!base) return null;
+    if (!base) return isTelesalud ? { _negated: NEGATED_SECTION_TEXT.vitalsTele } : null;
     const prefill = previousNote?.vitals || appointment?.nurse_vitals || null;
     const recordedBy = previousNote?.vitals?._recorded_by
       || appointment?.nurse_vitals_by_name
@@ -322,6 +351,11 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
       const edited = Object.entries(base).some(([k, v]) => v !== (prefill[k] ?? null));
       if (edited) meta._edited_by = doctorName;
     }
+    // Say when height or weight came from the record instead of today's visit
+    if (isTelesalud && !alreadyCompleted && conocidos) {
+      const previos = [['height_cm', 'talla'], ['weight_kg', 'peso']].filter(([k]) => base[k] && base[k] === String(conocidos[k] ?? '')).map(([, t]) => t);
+      if (previos.length) meta._source = `${previos.join(' y ')} según el expediente`;
+    }
     return { ...base, ...meta };
   };
 
@@ -330,6 +364,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
     padecimiento, exploracion, resultados, diagnostico, cie10, pronostico, plan,
     noExploracion, noResultados, noVitals, vitals,
     medications, rxIndicaciones, teleLocation, teleIdentity,
+    ...(isTelesalud ? { seguimiento } : {}),
     modality: isVideoVisit ? 'video' : 'in_person',
   });
 
@@ -361,7 +396,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
     }, 1500);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, appointment?.id, user?.id, padecimiento, exploracion, resultados, diagnostico, cie10, pronostico, plan, noExploracion, noResultados, noVitals, vitals, medications, rxIndicaciones, teleLocation, teleIdentity]);
+  }, [open, appointment?.id, user?.id, padecimiento, exploracion, resultados, diagnostico, cie10, pronostico, plan, noExploracion, noResultados, noVitals, vitals, medications, rxIndicaciones, teleLocation, teleIdentity, seguimiento]);
 
   // «Guardar progreso»: persist the borrador and close — the cita stays
   // En consulta and «Continuar consulta» reopens everything as left.
@@ -585,13 +620,21 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
       toast.error('Confirme que verificó la identidad del paciente al inicio de la teleconsulta');
       return;
     }
+    // Telesalud: the note needs its follow-up booked (also enforced in the database)
+    const pideSeguimiento = isTelesalud && (!citaSeguimiento || citaSeguimiento.estado === 'agendada');
+    if (pideSeguimiento && (!seguimiento.fecha || !seguimiento.hora)) {
+      setFaltaSeguimiento(true);
+      toast.error('Agenda la cita de seguimiento para poder guardar la nota');
+      return;
+    }
     const validMeds = medications.filter(m => m.medication.trim());
     if (validMeds.length > 0 && hasCustomer && !validateRecetaMeds(validMeds)) return;
     if (!appointment?.id || !user?.id) return;
     if (!(await checkConsentsGate())) return;
     // NOM-004 6.1: capture the historia clínica de primera vez before the
     // first nota de evolución; the pending note save proceeds on onSaved.
-    if (hasCustomer && needsHistoria && !skipHistoriaGate) {
+    // Re-checked on save: it may have been captured in the expediente meanwhile
+    if (hasCustomer && needsHistoria && !skipHistoriaGate && await needsHistoriaClinica(appointment.customer_id).catch(() => true)) {
       toast.error('Este paciente aún no tiene historia clínica de primera vez. Captúrela antes de la primera nota de evolución (NOM-004 6.1).');
       guardarTrasHistoria.current = true;
       setHistoriaOpen(true);
@@ -600,6 +643,11 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
     if (!checkAllergyGate(validMeds, allergyOverride)) return;
     setSaving(true);
     try {
+      if (pideSeguimiento) {
+        const s = await tele('dr_seguimiento', { cita: appointment.id, ...seguimiento });
+        setCitaSeguimiento({ ...s, estado: 'agendada' });
+        setFaltaSeguimiento(false);
+      }
       if (!alreadyCompleted) {
         await updateAppointment(appointment.id, {
           status: 'completed',
@@ -820,7 +868,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
 
           <div className="space-y-2">
             <Label className="flex items-center gap-1">
-              <Activity className="w-4 h-4" /> Signos vitales *
+              <Activity className="w-4 h-4" /> Signos vitales {isTelesalud ? '(opcional)' : '*'}
               {appointment?.nurse_vitals && (
                 <span className="text-xs font-normal text-teal-600 ml-1">
                   {appointment?.nurse_vitals_by_name
@@ -829,6 +877,21 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
                 </span>
               )}
             </Label>
+            {isTelesalud ? (
+              <div className="space-y-2">
+                <div className="grid grid-cols-3 gap-2">
+                  {[['edad', 'Edad'], ['height_cm', 'Talla (cm)'], ['weight_kg', 'Peso (kg)']].map(([k, t]) => (
+                    <label key={k} className="text-xs text-slate-600">{t}<Input className="mt-1" inputMode="decimal" value={vitals[k]} onChange={setVital(k)} /></label>
+                  ))}
+                </div>
+                <label className="block text-xs text-slate-600">Alergias<Input className="mt-1" value={vitals.alergias} onChange={setVital('alergias')} /></label>
+                {(conocidos?.height_cm || conocidos?.weight_kg) && !alreadyCompleted && <p className="text-xs text-slate-600">Talla y peso vienen del expediente. Actualízalos si cambiaron.</p>}
+                <button type="button" className="min-h-[36px] text-sm font-medium text-[#1E2A8A] underline" aria-expanded={masSignos} onClick={() => setMasSignos(!masSignos)}>{masSignos ? 'Ocultar otros signos' : 'Agregar otros signos'}</button>
+                {(masSignos || MENOS_COMUNES.some(([k]) => vitals[k])) && (
+                  <div className="grid grid-cols-3 gap-2">{MENOS_COMUNES.map(([k, t]) => <label key={k} className="text-xs text-slate-600">{t}<Input className="mt-1" value={vitals[k]} onChange={setVital(k)} /></label>)}</div>
+                )}
+              </div>
+            ) : (<>
             <fieldset disabled={noVitals} className="space-y-2 disabled:opacity-50">
               <div className="grid grid-cols-3 gap-2">
                 <Input placeholder="Edad" value={vitals.edad} onChange={setVital('edad')} />
@@ -852,6 +915,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
               />
               No se tomaron signos (declarado)
             </label>
+            </>)}
           </div>
 
           <div className="space-y-2">
@@ -1076,6 +1140,8 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
               La receta solo está disponible para pacientes registrados.
             </p>
           )}
+
+          {isTelesalud && <SeguimientoCampo value={seguimiento} onChange={(v) => { setSeguimiento(v); setFaltaSeguimiento(false); }} agendado={citaSeguimiento} falta={faltaSeguimiento} />}
 
           <div className="flex gap-3 pt-2">
             <Button variant="outline" className="flex-1" onClick={() => onOpenChange(false)} disabled={saving || rxPrinting}>

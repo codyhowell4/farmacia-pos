@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTele } from '@/components/telesalud/TeleContext';
+import { Etiquetas, SEXO } from '@/components/doctor/FichaTele';
 import Hilos from '@/components/telesalud/Hilos';
 import { tele, pesos, fechaHora, activarSonido } from '@/lib/telesalud';
 import { parseDateLocal } from '@/lib/timezone';
@@ -61,6 +62,21 @@ const Cuenta = ({ m, actualizar }) => {
   );
 };
 
+const CitaAgenda = ({ c }) => (
+  <li className="rounded-lg border border-slate-200 p-4 text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-lg font-bold text-[#1E2A8A] first-letter:uppercase">{new Date(c.programada).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}</p><Etiquetas c={c} /></div>
+    <p className="mt-1 text-base font-semibold text-slate-900">{[c.paciente.nombre, c.paciente.edad != null && `${c.paciente.edad} años`, SEXO[c.paciente.sexo]].filter(Boolean).join(', ')}</p>
+    <dl className="mt-2 space-y-1 text-slate-800">
+      <div><dt className="inline font-medium">Motivo: </dt><dd className="inline">{c.oferta}</dd></div>
+      {c.adicionales?.length > 0 && <div><dt className="inline font-medium">También le interesa: </dt><dd className="inline">{c.adicionales.join(', ')}</dd></div>}
+      <div><dt className="inline font-medium">En sus palabras: </dt><dd className="inline">{c.motivo || 'No escribió nada.'}</dd></div>
+      <div><dt className="inline font-medium">{c.seguimiento ? 'Se conectó desde (última vez): ' : 'Se conecta desde: '}</dt><dd className="inline">{c.ubicacion}</dd></div>
+      {c.tutor && <div className="text-amber-800"><dt className="inline font-medium">Menor de edad. Tutor: </dt><dd className="inline">{c.tutor}</dd></div>}
+    </dl>
+    <Button asChild variant="outline" className="mt-3"><Link to={`/doctor/customers/${c.paciente.id}`}>Abrir expediente</Link></Button>
+  </li>
+);
+
 const DoctorTelesalud = () => {
   const { estado, actualizar } = useTele();
   const [cambiando, setCambiando] = useState(false);
@@ -99,7 +115,7 @@ const DoctorTelesalud = () => {
         <TabsList className="flex-wrap h-auto"><TabsTrigger value="agenda">Agenda</TabsTrigger><TabsTrigger value="mensajes">Mensajes{estado.mensajes_nuevos > 0 ? ` (${estado.mensajes_nuevos})` : ''}</TabsTrigger><TabsTrigger value="pagos">Pagos</TabsTrigger><TabsTrigger value="cuenta">Mi cuenta</TabsTrigger></TabsList>
         <TabsContent value="agenda">
           <Tarjeta><h3 className="font-semibold flex items-center gap-2 mb-3"><CalendarClock className="w-4 h-4" /> Próximas citas por video</h3>
-            {!estado.agenda.length ? <p className="text-sm text-slate-500">No tienes citas agendadas.</p> : <ul className="divide-y divide-slate-100">{estado.agenda.map((c) => <li key={c.id} className="py-3 text-sm"><b>{fechaHora(c.programada)}</b><span className="block text-slate-600">{c.paciente.nombre} · {c.oferta}</span></li>)}</ul>}
+            {!estado.agenda.length ? <p className="text-sm text-slate-500">No tienes citas agendadas.</p> : <ul className="space-y-3">{estado.agenda.map((c) => <CitaAgenda key={c.id} c={c} />)}</ul>}
             <p className="text-sm text-slate-600 mt-3">Cuando el paciente se conecte, sonará el aviso para que aceptes la llamada.</p></Tarjeta>
           <p className="mt-4 text-sm text-slate-600 flex items-center gap-2"><Wallet className="w-4 h-4" /> {pesos(m.pago_consulta)} por consulta terminada{m.comision_pct > 0 ? ` y ${m.comision_pct}% de la primera venta en tratamientos` : ''}.</p>
         </TabsContent>

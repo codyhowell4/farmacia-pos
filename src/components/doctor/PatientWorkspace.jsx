@@ -73,8 +73,10 @@ const REQUIRED_CONSENT_LABELS = {
   firma_electronica: 'Consentimiento de firma electrónica y documentos digitales',
 };
 
-const PatientWorkspace = () => {
-  const { customerId } = useParams();
+// `embebido`: read view inside the video call (no navigation, no second note).
+const PatientWorkspace = ({ pacienteId, embebido = false, pestana = 'resumen' }) => {
+  const params = useParams();
+  const customerId = pacienteId || params.customerId;
   const navigate = useNavigate();
   const { user } = useAuth();
   const role = user?.role;
@@ -82,7 +84,7 @@ const PatientWorkspace = () => {
   const isNurse = role === 'nurse';
   const [customer, setCustomer] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('resumen');
+  const [activeTab, setActiveTab] = useState(pestana);
 
   // Data states
   const [prescriptions, setPrescriptions] = useState([]);
@@ -861,7 +863,9 @@ const PatientWorkspace = () => {
 
   // Shared action buttons for a cita row, used in both sections so a consulta
   // can be started/continued/finished from the expediente on any cita.
-  const renderApptActions = (ap) => (
+  const renderApptActions = (ap) => embebido ? null : ap.service === 'telesalud' && ap.status !== 'completed' ? (
+    <Button size="sm" variant="outline" onClick={() => navigate('/doctor/telesalud')}><Video className="w-3 h-3 mr-1" /> Atender en Telesalud</Button>
+  ) : (
     <>
       {ap.status === 'pending' && !isUnpaidPendingVideo(ap) && (
         <Button size="sm" variant="outline" onClick={() => handleApptStatus(ap.id, 'confirmed')}>
@@ -907,9 +911,9 @@ const PatientWorkspace = () => {
       {/* Header */}
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div className="flex items-center gap-4">
-          <Button variant="outline" size="icon" onClick={() => navigate('/doctor/customers')}>
+          {!embebido && <Button variant="outline" size="icon" onClick={() => navigate('/doctor/customers')}>
             <ArrowLeft className="w-4 h-4" />
-          </Button>
+          </Button>}
           <div>
             <h2 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
               {customer.full_name}
@@ -950,7 +954,7 @@ const PatientWorkspace = () => {
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 w-full h-auto">
+        <TabsList className={embebido ? 'flex flex-wrap justify-start w-full h-auto' : 'grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 w-full h-auto'}>
           <TabsTrigger value="resumen">Resumen</TabsTrigger>
           <TabsTrigger value="historia">Historia</TabsTrigger>
           <TabsTrigger value="consulta">Notas consulta</TabsTrigger>
@@ -958,7 +962,7 @@ const PatientWorkspace = () => {
           <TabsTrigger value="citas">Citas</TabsTrigger>
           <TabsTrigger value="compras">Compras</TabsTrigger>
           <TabsTrigger value="notas">Notas</TabsTrigger>
-          <TabsTrigger value="adjuntos">Adjuntos</TabsTrigger>
+          <TabsTrigger value="adjuntos">{embebido ? 'Estudios y archivos' : 'Adjuntos'}</TabsTrigger>
           <TabsTrigger value="consent">Consent.</TabsTrigger>
         </TabsList>
 
@@ -1121,7 +1125,7 @@ const PatientWorkspace = () => {
         <TabsContent value="recetas" className="space-y-4">
           <div className="flex justify-between items-center">
             <h3 className="text-lg font-semibold">Recetas médicas</h3>
-            {!isNurse && (
+            {!isNurse && !embebido && (
               <Button onClick={openRxDialog} size="sm">
                 <Plus className="w-4 h-4 mr-1" /> Nueva Receta
               </Button>
@@ -1199,9 +1203,9 @@ const PatientWorkspace = () => {
         <TabsContent value="citas" className="space-y-4">
           <div className="flex justify-between items-center">
             <h3 className="text-lg font-semibold">Citas</h3>
-            <Button onClick={() => setApptDialogOpen(true)} size="sm">
+            {!embebido && <Button onClick={() => setApptDialogOpen(true)} size="sm">
               <Plus className="w-4 h-4 mr-1" /> Nueva Cita
-            </Button>
+            </Button>}
           </div>
 
           {appointments.length === 0 ? (
@@ -1242,9 +1246,9 @@ const PatientWorkspace = () => {
                         </div>
                         <div className="flex gap-2 shrink-0 flex-wrap">
                           {renderApptActions(ap)}
-                          <Button size="sm" variant="ghost" className="text-red-600" onClick={() => handleDeleteAppt(ap.id)}>
+                          {!embebido && ap.service !== 'telesalud' && <Button size="sm" variant="ghost" className="text-red-600" onClick={() => handleDeleteAppt(ap.id)}>
                             <Trash2 className="w-3 h-3" />
-                          </Button>
+                          </Button>}
                         </div>
                       </div>
                     ))}

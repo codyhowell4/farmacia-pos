@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { CheckCircle2, Clock3, FileText, FlaskConical, Package, UserX } from 'lucide-react';
+import { CheckCircle2, Clock3, FileText, FlaskConical, FolderOpen, UserX } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { supabase } from '@/lib/supabase';
 import { getPrescriptionById } from '@/lib/db';
 import { useTele } from '@/components/telesalud/TeleContext';
 import { tele, pesos } from '@/lib/telesalud';
 import PostVisitDialog from './PostVisitDialog';
 import SignRecetaButton from './SignRecetaButton';
+import FichaTele, { SEXO } from './FichaTele';
+import PaquetesTele from './PaquetesTele';
+import PatientWorkspace from './PatientWorkspace';
 
 const PEDIDO = { recomendado: ['El paciente está viendo la recomendación', 'text-amber-700'], por_pagar: ['Pago pendiente', 'text-amber-700'], pagado: ['Pagado', 'text-emerald-700'], rechazado: ['El paciente prefirió no pagar ahora', 'text-slate-600'] };
 const Caja = ({ icono: I, titulo, children }) => <section className="bg-white rounded-xl border border-slate-200 p-4"><h3 className="font-semibold text-slate-900 flex items-center gap-2 mb-2"><I className="w-4 h-4 text-[#1E2A8A]" />{titulo}</h3>{children}</section>;
@@ -31,6 +35,9 @@ const TeleLlamada = () => {
   const [labs, setLabs] = useState([]);
   const [verLabs, setVerLabs] = useState(false);
   const [ocupado, setOcupado] = useState('');
+  const [ficha, setFicha] = useState(null);
+  const [expediente, setExpediente] = useState(''); // tab to open, '' = closed
+  const lado = nota || !!expediente; // keep the patient's face visible beside the panel
   const terminando = useRef(false);
 
   const cargar = useCallback(async () => {
@@ -47,6 +54,8 @@ const TeleLlamada = () => {
   const [conVideo, setConVideo] = useState(false);
   useEffect(() => { if (abierta) setConVideo(true); }, [abierta]);
 
+  const estadoConsulta = d?.consulta?.estado;
+  useEffect(() => { if (estadoConsulta) tele('dr_ficha', { consulta: consultaId }).then(setFicha).catch((e) => toast.error(e.message)); }, [consultaId, estadoConsulta]);
   const citaId = d?.consulta?.cita;
   const cliente = cita?.customer_id;
   const revisarRecetas = useCallback(async () => {
@@ -111,52 +120,35 @@ const TeleLlamada = () => {
   return (
     <div className="space-y-4 pb-24">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="text-xl font-bold text-slate-900 flex-1 min-w-[200px]">{c ? `${c.paciente.nombre}${c.paciente.edad != null ? `, ${c.paciente.edad} años` : ''}` : 'Consulta'}</h2>
+        <h2 className="text-xl font-bold text-slate-900 flex-1 min-w-[200px]">{c ? [c.paciente.nombre, c.paciente.edad != null && `${c.paciente.edad} años`, SEXO[c.paciente.sexo]].filter(Boolean).join(', ') : 'Consulta'}</h2>
         {c && activa && <span className={`text-sm font-medium ${juntos ? 'text-emerald-700' : 'text-amber-700'}`}>{juntos ? 'Paciente en la videollamada' : c.paciente_conectado ? 'Paciente en línea, aún no entra a la videollamada' : 'El paciente aún no se conecta'}</span>}
       </div>
       {error && <p className="rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm p-3">{error}</p>}
-      <div className={`grid gap-4 ${nota ? '' : 'xl:grid-cols-5'}`}>
-        <div className={nota ? 'xl:max-w-[calc(50vw-204px)]' : 'xl:col-span-3'}>
+      <div className={`grid gap-4 ${lado ? '' : 'xl:grid-cols-5'}`}>
+        <div className={lado ? 'xl:max-w-[calc(50vw-204px)]' : 'xl:col-span-3'}>
           {conVideo && <div ref={marco} className="w-full h-[56vh] min-h-[320px] rounded-2xl bg-[#141B5E]" />}
           {c && !conVideo && <p className="rounded-xl border border-slate-200 bg-white p-4 text-slate-700">Esta consulta ya terminó.</p>}
           {transcribe && <p className="text-sm text-slate-600 mt-2">{{ activa: 'Transcripción activa con permiso del paciente.', detenida: 'Transcripción detenida.', error: 'La transcripción no está disponible; la consulta sigue normal.' }[transcribe]} {transcribe === 'activa' && <button type="button" className="underline" onClick={() => llamada.current?.stopTranscription()}>Detener</button>}</p>}
           <div className="flex flex-wrap gap-2 mt-3">
             {activa && <Button className="h-12 bg-[#1E2A8A] hover:bg-[#141B5E]" disabled={!cita} onClick={() => setNota(true)}><FileText className="w-4 h-4 mr-2" /> Nota y receta</Button>}
-            {cliente && <Button variant="outline" className="h-12" onClick={() => window.open(`/doctor/customers/${cliente}`, '_blank')}>Abrir expediente</Button>}
+            {cliente && <Button variant="outline" className="h-12" onClick={() => setExpediente('consulta')}><FolderOpen className="w-4 h-4 mr-2" /> Abrir expediente</Button>}
             {activa && firmadas === 0 && !c.paciente_conectado && <Button variant="ghost" className="h-12 text-slate-600" onClick={() => window.confirm('¿Cerrar la consulta porque el paciente no se conectó? No genera pago.') && accion('no', async () => { await tele('dr_no_llego', { consulta: consultaId }); actualizar(); navigate('/doctor/telesalud'); })}><UserX className="w-4 h-4 mr-2" /> No se conectó</Button>}
             {c && !activa && <Button className="h-12" onClick={() => navigate('/doctor/telesalud')}>Volver a Telesalud</Button>}
           </div>
         </div>
-        <div className={`space-y-4 ${nota ? 'xl:max-w-[calc(50vw-204px)]' : 'xl:col-span-2'}`}>
+        <div className={`space-y-4 ${lado ? 'xl:max-w-[calc(50vw-204px)]' : 'xl:col-span-2'}`}>
           {sinFirmar.map((rx) => (
             <section key={rx.id} className="rounded-xl border border-amber-300 bg-amber-50 p-4 flex flex-wrap items-center gap-3"><p className="flex-1 text-sm text-amber-900 min-w-[180px]">La receta {rx.prescription_number} no está firmada. El paciente no la verá hasta que la firmes.</p>
               <SignRecetaButton prescription={rx} customer={rx.customers} onSigned={async () => { await getPrescriptionById(rx.id).catch(() => {}); revisarRecetas(); cargar(); if (!activa) tele('dr_terminada', { consulta: consultaId }).catch(() => {}); }} /></section>
           ))}
-          {c && <Caja icono={FileText} titulo={`Motivo principal: ${c.oferta}`}>
-            <dl className="text-sm space-y-1 text-slate-700">
-              {c.adicionales?.length > 0 && <div className="font-semibold text-slate-900"><dt className="inline">También le interesa: </dt><dd className="inline">{c.adicionales.join(', ')}</dd></div>}
-              {c.motivo && <div><dt className="inline font-medium">En sus palabras: </dt><dd className="inline">{c.motivo}</dd></div>}
-              <div><dt className="inline font-medium">Se conecta desde: </dt><dd className="inline">{c.ubicacion}</dd></div>
-              {c.tutor && <div className="text-amber-800"><dt className="inline font-medium">Menor de edad. Tutor presente: </dt><dd className="inline">{c.tutor}</dd></div>}
-            </dl></Caja>}
+          {c && <FichaTele c={c} f={ficha} />}
           {(d?.pedidos || []).filter((p) => PEDIDO[p.estado]).map((p) => (
             <section key={p.id} aria-live="polite" className="bg-white rounded-xl border border-slate-200 p-4 flex items-center gap-3">
               {p.estado === 'pagado' ? <CheckCircle2 className="w-6 h-6 text-emerald-600" /> : <Clock3 className="w-6 h-6 text-amber-600" />}
               <p className="flex-1 text-sm"><b>{p.nombre}</b> · {pesos(p.total)}<span className={`block font-semibold ${PEDIDO[p.estado][1]}`}>{PEDIDO[p.estado][0]}</span></p>
             </section>
           ))}
-          {activa && !pagado && <Caja icono={Package} titulo="Recomendar un paquete">
-            {!paq ? <p className="text-sm text-slate-500">Cargando…</p> : !paq.paquetes.length ? <p className="text-sm text-slate-500">No hay paquetes activos para este motivo.</p> : (
-              <>{!juntos && <p className="text-sm font-medium text-amber-800 mb-3">Podrás recomendar cuando el paciente esté contigo en la videollamada.</p>}<p className="text-sm text-slate-600 mb-3">Explica el paquete y su precio. Al tocarlo, el paciente lo ve en su pantalla y decide si paga. Tú nunca ves su tarjeta.</p>
-              <div className="space-y-2">{paq.paquetes.map((p) => (
-                <div key={p.id} className="rounded-lg border border-slate-200 p-3">
-                  <div className="flex items-center gap-3"><p className="flex-1">{c.adicionales?.length > 0 && <span className="block text-xs font-semibold text-[#1E2A8A]">{p.oferta}</span>}<b>Paquete {p.nivel}: {p.nombre}</b><span className="block text-sm text-slate-600">{pesos(p.precio)} al mes</span></p>
-                    <Button disabled={!juntos || !!p.problema || !!ocupado} onClick={() => recomendar(p)}>{ocupado === p.id ? 'Enviando…' : 'Recomendar'}</Button></div>
-                  <ul className="mt-2 text-sm text-slate-600 list-disc pl-5">{(p.incluye || []).map((x) => <li key={x}>{x}</li>)}</ul>
-                  {p.receta_pide.length > 0 && <p className="mt-2 text-sm text-slate-700">En la receta: {p.receta_pide.map((r) => r.producto).join(', ')}</p>}
-                  {p.problema && <p className="mt-2 text-sm font-medium text-amber-800">{p.problema}</p>}
-                </div>))}</div></>)}
-          </Caja>}
+          {activa && !pagado && <PaquetesTele paq={paq} juntos={juntos} ocupado={ocupado} onRecomendar={recomendar} />}
           {activa && paq && <Caja icono={FlaskConical} titulo="Estudios de laboratorio">
             {!verLabs ? <Button variant="outline" onClick={() => setVerLabs(true)}>Elegir estudios</Button> : (
               <><p className="text-sm text-slate-600 mb-2">Se pagan aparte y se toman en sucursal.{!juntos && ' Podrás enviarlos cuando el paciente esté en la videollamada.'}</p>
@@ -165,7 +157,16 @@ const TeleLlamada = () => {
           </Caja>}
         </div>
       </div>
-      {cita && <PostVisitDialog docked open={nota} onOpenChange={setNota} appointment={cita} ubicacionPaciente={c?.ubicacion || ''} onSaved={terminada} />}
+      {cita && <PostVisitDialog docked open={nota} onOpenChange={setNota} appointment={cita} ubicacionPaciente={c?.seguimiento ? '' : c?.ubicacion || ''} onSaved={terminada} onGoToConsents={() => setExpediente('consent')} />}
+      {/* Over the call, not instead of it: the video frame stays mounted and visible at the side */}
+      <Dialog open={!!expediente && !!cliente} onOpenChange={(o) => { if (!o) setExpediente(''); }} modal={false}>
+        <DialogContent className="max-w-none p-4 sm:p-6 shadow-2xl border-slate-300 bg-slate-50 content-start" aria-describedby={undefined}
+          style={{ left: 'auto', right: 12, top: 76, transform: 'none', height: 'calc(100vh - 88px)', maxHeight: 'none', width: window.innerWidth >= 1280 ? 'calc(50vw - 144px)' : 'calc(100vw - 24px)' }}
+          onInteractOutside={(e) => e.preventDefault()}>
+          <DialogHeader><DialogTitle>Expediente del paciente</DialogTitle></DialogHeader>
+          {expediente && <PatientWorkspace key={expediente} embebido pacienteId={cliente} pestana={expediente} />}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

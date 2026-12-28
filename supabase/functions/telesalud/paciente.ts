@@ -142,7 +142,7 @@ const verMedico = async (a: Alcance) => {
   exige(['lista', 'sin_medico', 'agendada'].includes(c.estado), 'Esta consulta ya terminó.', 409);
   exige(!(c.estado === 'agendada' && c.por_confirmar), 'La farmacia te contactará para confirmar tu cita. Todavía no hay videollamada.', 409);
   if (!c.toco_ahora_at && c.estado !== 'agendada') await db.from('tele_consults').update({ toco_ahora_at: new Date().toISOString() }).eq('id', c.id).is('toco_ahora_at', null);
-  if (c.estado !== 'agendada' && (await ajustes()).modo_sin_medico) return { estado: c.estado, elige_hora: true }; // no waiting room: nobody would answer
+  if (await sinMedico(c)) return { estado: c.estado, elige_hora: true }; // no waiting room: nobody would answer
   if (c.estado === 'agendada') exige(Date.parse(c.programada) - Date.now() < 10 * 60000, 'Podrás entrar 10 minutos antes de tu cita.', 409);
   await db.from('tele_alerts').delete().eq('consult_id', c.id);
   const ya = new Date().toISOString();
@@ -152,7 +152,7 @@ const verMedico = async (a: Alcance) => {
 };
 
 // Bookings without a doctor yet (settings: modo_sin_medico). `sinMedico` says which kind this visit gets.
-const sinMedico = async (c: J) => c.estado === 'agendada' ? c.por_confirmar === true : (await ajustes()).modo_sin_medico === true;
+const sinMedico = async (c: J) => c.estado === 'agendada' ? c.por_confirmar === true : !c.appointment_id && (await ajustes()).modo_sin_medico === true; // a visit that already has its doctor stays normal
 export const horarios = async (c: J) => {
   if (await sinMedico(c)) return { horarios: (ok(await db.rpc('tele_slots_sin_medico', { p_org: c.org_id })) as J[]).map((x) => new Date(x.inicio).toISOString()) };
   const sl = ok(await db.rpc('tele_slots_medico', { p_desde: hoyMx(), p_dias: 14 }).limit(5000)) as J[];
@@ -162,7 +162,7 @@ export const horarios = async (c: J) => {
 };
 const telVisible = (t: string) => t.replace(/^(\d{2})(\d{4})(\d{4})$/, '$1 $2 $3');
 // Tells the patient (and the doctor, when there is one) about a booked, moved or confirmed time.
-export const avisarCita = async (id: string, tipo: 'nueva' | 'movida' | 'confirmada') => {
+export const avisarCita = async (id: string, tipo: 'nueva' | 'movida' | 'confirmada' | 'seguimiento') => {
   const n = ok(await db.from('tele_consults').select('*').eq('id', id).single()) as J; const cuando = `${fechaLarga(n.programada)} (hora de la Ciudad de México)`; const link = await enlacePaciente(id);
   if (n.por_confirmar) {
     await correo(n.email, tipo === 'movida' ? 'Cambiamos el horario de tu solicitud' : 'Recibimos tu solicitud de cita', { titulo: tipo === 'movida' ? 'Tu solicitud tiene nuevo horario' : 'Recibimos tu solicitud', parrafos: [`Horario solicitado: ${cuando}.`, `Todavía no es una cita confirmada. La farmacia te contactará al ${telVisible(n.telefono)} o por correo para confirmarla.`, 'No necesitas conectarte hasta que te confirmemos.'], boton: ['Ver o cancelar mi solicitud', link] });
@@ -170,10 +170,15 @@ export const avisarCita = async (id: string, tipo: 'nueva' | 'movida' | 'confirm
   }
   const { data: d } = await db.from('profiles').select('full_name,email').eq('id', n.doctor_id).single();
   await Promise.all([
-    correo(n.email, { nueva: 'Tu consulta por video está agendada', movida: 'Tu consulta por video cambió de horario', confirmada: 'Tu consulta por video está confirmada' }[tipo], { titulo: { nueva: 'Tu cita quedó lista', movida: 'Tu cita tiene nuevo horario', confirmada: 'Tu cita está confirmada' }[tipo], parrafos: [`Te esperamos el ${cuando} con ${d?.full_name}.`, 'Abre este enlace unos minutos antes, con buena luz y tu cámara y micrófono activados.'], boton: ['Entrar a mi cita', link] }),
-    d?.email ? correo(d.email, tipo === 'movida' ? 'Cambió una cita por video' : 'Nueva cita por video', { titulo: tipo === 'movida' ? 'Una cita por video cambió de horario' : 'Tienes una nueva cita por video', parrafos: [`${cuando}.`], boton: ['Abrir mi panel', 'https://app.apolofarmacia.com.mx/doctor/telesalud'], pie: 'Aviso para médicos de Farmacia Apolo.' }) : null,
+    correo(n.email, { nueva: 'Tu consulta por video está agendada', movida: 'Tu consulta por video cambió de horario', confirmada: 'Tu consulta por video está confirmada', seguimiento: 'Tu cita de seguimiento' }[tipo], { titulo: { nueva: 'Tu cita quedó lista', movida: 'Tu cita tiene nuevo horario', confirmada: 'Tu cita está confirmada', seguimiento: 'Tu médico agendó tu seguimiento' }[tipo], parrafos: [`Te esperamos el ${cuando} con ${d?.full_name}.`, 'Abre este enlace unos minutos antes, con buena luz y tu cámara y micrófono activados.', ...(tipo === 'seguimiento' ? ['Si no puedes ese día, cancela desde el mismo enlace y escríbenos para buscar otra fecha.'] : [])], boton: [tipo === 'seguimiento' ? 'Ver mi cita' : 'Entrar a mi cita', link] }),
+    d?.email && tipo !== 'seguimiento' ? correo(d.email, tipo === 'movida' ? 'Cambió una cita por video' : 'Nueva cita por video', { titulo: tipo === 'movida' ? 'Una cita por video cambió de horario' : 'Tienes una nueva cita por video', parrafos: [`${cuando}.`], boton: ['Abrir mi panel', 'https://app.apolofarmacia.com.mx/doctor/telesalud'], pie: 'Aviso para médicos de Farmacia Apolo.' }) : null,
   ]);
   return n;
+};
+// Follow-up email: one per booked time, only after the visit it comes from is closed.
+export const avisarSeguimiento = async (padre: string, tipo: 'seguimiento' | 'movida' = 'seguimiento') => {
+  const { data } = await db.from('tele_consults').update({ aviso_cita_at: new Date().toISOString() }).eq('seguimiento_de', padre).eq('estado', 'agendada').is('aviso_cita_at', null).select('id').maybeSingle();
+  if (data) await avisarCita(data.id, tipo);
 };
 // Internal email so someone can call the patient. Reason included at the owner's request (2026-12-28).
 const avisarAdmins = async (n: J) => {

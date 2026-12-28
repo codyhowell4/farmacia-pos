@@ -57,6 +57,7 @@ const vitalsAttribution = (vitals) => {
   return [
     vitals._recorded_by ? `registrados por ${vitals._recorded_by}` : null,
     vitals._edited_by ? `editados por ${vitals._edited_by}` : null,
+    vitals._source || null,
   ].filter(Boolean).join(' · ');
 };
 

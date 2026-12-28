@@ -94,7 +94,7 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
   switch (accion) {
     case 'ad_consultas': {
       const [cs, ls, ms, fa] = await Promise.all([
-        db.from('tele_consults').select('id,estado,oferta,created_at,en_cola_desde,programada,aceptada_at,terminada_at,customer_id,doctor_id,telefono,email,por_confirmar,toco_ahora_at,es_prueba,adicionales,lead_id,customers(full_name),profiles!tele_consults_doctor_id_fkey(full_name)').order('created_at', { ascending: false }).limit(200),
+        db.from('tele_consults').select('id,estado,oferta,created_at,en_cola_desde,programada,aceptada_at,terminada_at,customer_id,doctor_id,telefono,email,por_confirmar,toco_ahora_at,es_prueba,adicionales,lead_id,seguimiento_de,customers(full_name),profiles!tele_consults_doctor_id_fkey(full_name)').order('created_at', { ascending: false }).limit(200),
         db.from('tele_leads').select('*').order('created_at', { ascending: false }).limit(200), db.from('tele_messages').select('id', { count: 'exact', head: true }).eq('hilo', 'soporte').eq('de', 'paciente').is('leido_at', null),
         db.from('tele_invoices').select('*, tele_orders(folio,total)').order('created_at', { ascending: false }).limit(100)]);
       const l = ok(cs) as J[]; const con = new Set(l.map((c) => c.email));

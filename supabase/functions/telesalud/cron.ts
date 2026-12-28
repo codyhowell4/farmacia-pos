@@ -1,6 +1,7 @@
 // pg_cron entry points (Vault token). Every step claims its row first, so an
 // overlapping run cannot send or charge twice.
 import { ajustes, correo, correosAdmin, db, enlacePaciente, exige, fechaDia, fechaLarga, hoyMx, J, ok, pesos, stripe, whatsappMedico } from './lib.ts';
+import { avisarSeguimiento } from './paciente.ts';
 import { articulosPaquete, correoPago, correoVisita, finalizarPago, problemaPaquete, rxValida } from './pedidos.ts';
 
 const P = 'https://app.apolofarmacia.com.mx';
@@ -62,7 +63,8 @@ export const mantenimiento = async () => {
       await paso('pago', async () => { const pi = await stripe('GET', 'payment_intents/' + o.stripe_payment_intent); if (pi.status === 'succeeded') await finalizarPago(o, pi); });
     for (const o of ok(await db.from('tele_orders').select('id').eq('estado', 'pagado').is('correo_pago_at', null).limit(50)) as J[]) await paso('recibo', () => correoPago(o.id));
   });
-  await paso('visitas', async () => { for (const c of ok(await db.from('tele_consults').select('id').eq('estado', 'completada').is('correo_visita_at', null).lt('terminada_at', iso(ahora - 3 * 60000)).limit(50)) as J[]) await paso('visita', () => correoVisita(c.id)); });
+  await paso('visitas', async () => { for (const c of ok(await db.from('tele_consults').select('id').eq('estado', 'completada').is('correo_visita_at', null).lt('terminada_at', iso(ahora - 3 * 60000)).limit(50)) as J[]) await paso('visita', () => correoVisita(c.id));
+    for (const c of ok(await db.from('tele_consults').select('seguimiento_de, padre:tele_consults!seguimiento_de!inner(estado,terminada_at)').eq('estado', 'agendada').not('seguimiento_de', 'is', null).is('aviso_cita_at', null).eq('padre.estado', 'completada').lt('padre.terminada_at', iso(ahora - 3 * 60000)).limit(50)) as J[]) await paso('seguimiento', () => avisarSeguimiento(c.seguimiento_de)); });
   await paso('recordatorios', async () => {
     const { data } = await db.from('tele_consults').update({ recordatorio_at: iso(ahora) }).eq('estado', 'agendada').eq('por_confirmar', false).is('recordatorio_at', null).gte('programada', iso(ahora)).lte('programada', iso(ahora + 60 * 60000)).select('id,email,programada,doctor_id');
     for (const c of data || []) { await correo(c.email, 'Tu consulta por video es hoy', { titulo: 'Tu consulta está por empezar', parrafos: [`Te esperamos el ${fechaLarga(c.programada)}. Puedes entrar desde 10 minutos antes.`], boton: ['Entrar a mi cita', await enlacePaciente(c.id)] });

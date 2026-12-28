@@ -110,12 +110,17 @@ export const conRol = async (req: Request, roles: string[]) => {
 };
 
 export interface Alcance { consultas: J[]; actual: J; verificado: boolean; usuario: Usuario | null }
+// Which visit the app opens: the one in progress, one about to start, the one that just ended, or the newest.
+// (A follow-up is created while its visit is still on video: it must not take over the patient's screen.)
+const vigente = (l: J[]) => { const ya = Date.now(); const en = (d: unknown) => Date.parse(String(d)) - ya;
+  return l.find((c) => ['espera', 'aceptada'].includes(c.estado)) || l.find((c) => c.estado === 'agendada' && !c.por_confirmar && en(c.programada) < 2 * 36e5 && en(c.programada) > -36e5)
+    || (l[0]?.seguimiento_de && l.find((c) => c.id === l[0].seguimiento_de && c.terminada_at && en(c.terminada_at) > -30 * 60000)) || l[0]; };
 export const alcance = async (req: Request, b: J): Promise<Alcance> => {
   if (b.t) {
     const { tipo, id } = await leerToken(b.t);
     const c = ok(await db.from('tele_consults').select('*').eq('id', id).maybeSingle()) as J;
     exige(c?.id, 'Este enlace no es válido', 401);
-    if (tipo === 'n') return { consultas: [c], actual: c, verificado: false, usuario: null };
+    if (tipo === 'n') return { consultas: [c, ...((await db.from('tele_consults').select('*').eq('seguimiento_de', c.id)).data || [])], actual: c, verificado: false, usuario: null };
     const todas = ok(await db.from('tele_consults').select('*').eq('customer_id', c.customer_id).eq('email', c.email).order('created_at', { ascending: false })) as J[];
     return { consultas: todas, actual: b.consulta ? todas.find((x) => x.id === b.consulta) || c : c, verificado: true, usuario: null };
   }
@@ -127,7 +132,7 @@ export const alcance = async (req: Request, b: J): Promise<Alcance> => {
   ]);
   const ids = [...new Set([...(cs || []).map((x) => x.id), ...(ls || []).map((x) => x.customer_id)])];
   const todas = ids.length ? ok(await db.from('tele_consults').select('*').in('customer_id', ids).order('created_at', { ascending: false })) as J[] : [];
-  return { consultas: todas, actual: (b.consulta ? todas.find((x) => x.id === b.consulta) : todas[0]) as J, verificado: true, usuario: u };
+  return { consultas: todas, actual: (b.consulta ? todas.find((x) => x.id === b.consulta) : vigente(todas)) as J, verificado: true, usuario: u };
 };
 
 export const ipDe = (req: Request) => (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || req.headers.get('cf-connecting-ip') || 'x';
