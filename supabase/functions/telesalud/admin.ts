@@ -95,7 +95,7 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
   switch (accion) {
     case 'ad_consultas': {
       const [cs, ls, ms, fa] = await Promise.all([
-        db.from('tele_consults').select('id,estado,oferta,created_at,en_cola_desde,programada,aceptada_at,terminada_at,customer_id,doctor_id,telefono,email,por_confirmar,datos_pendientes,toco_ahora_at,es_prueba,adicionales,lead_id,seguimiento_de,customers(full_name),profiles!tele_consults_doctor_id_fkey(full_name)').order('created_at', { ascending: false }).limit(200),
+        db.from('tele_consults').select('id,estado,oferta,created_at,en_cola_desde,programada,aceptada_at,terminada_at,customer_id,doctor_id,telefono,email,por_confirmar,datos_pendientes,correo_paciente,correo_admin,gestion,gestion_at,toco_ahora_at,es_prueba,adicionales,lead_id,seguimiento_de,customers(full_name),profiles!tele_consults_doctor_id_fkey(full_name)').order('created_at', { ascending: false }).limit(200),
         db.from('tele_leads').select('*').order('created_at', { ascending: false }).limit(200), db.from('tele_messages').select('id', { count: 'exact', head: true }).eq('hilo', 'soporte').eq('de', 'paciente').is('leido_at', null),
         db.from('tele_invoices').select('*, tele_orders(folio,total)').order('created_at', { ascending: false }).limit(100)]);
       const l = ok(cs) as J[]; const con = new Set(l.map((c) => c.email));
@@ -103,7 +103,10 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
     case 'ad_embudo': { const dias = b.dias ? num(b.dias, 1, 365, 'Revisa el periodo') : 0; return { filas: ok(await db.rpc('tele_embudo', { p_org: u.org_id, p_desde: dias ? new Date(Date.now() - dias * 864e5).toISOString() : null })) }; }
     case 'ad_pagina': { // steps and taps on /consulta; whole days in Mexico City time
       const f = (v: unknown) => { exige(/^\d{4}-\d{2}-\d{2}$/.test(String(v)), 'Revisa las fechas'); return String(v); }; const desde = f(b.desde), hasta = f(b.hasta); exige(desde <= hasta, 'La fecha inicial debe ser antes de la final');
-      return ok(await db.rpc('tele_embudo_pagina', { p_org: u.org_id, p_desde: `${desde}T00:00:00-06:00`, p_hasta: `${sumaDias(hasta, 1)}T00:00:00-06:00`, p_campana: typeof b.campana === 'string' ? txt(b.campana, 80) : null })) as J; }
+      return ok(await db.rpc('tele_embudo_completo', { p_org: u.org_id, p_desde: `${desde}T00:00:00-06:00`, p_hasta: `${sumaDias(hasta, 1)}T00:00:00-06:00`, p_campana: typeof b.campana === 'string' ? txt(b.campana, 80) : null, p_dispositivo: ['movil', 'tableta', 'computadora'].includes(b.dispositivo) ? b.dispositivo : null })) as J; }
+    case 'ad_gestion': { // internal follow-up status, one tap; tapping the active one clears it
+      const g = b.gestion || null; exige(!g || ['llamado', 'no_contesto', 'confirmado', 'asistio', 'no_asistio'].includes(g), 'Estado no válido');
+      ok(await db.from('tele_consults').update({ gestion: g, gestion_at: g ? new Date().toISOString() : null, gestion_por: g ? u.id : null }).eq('id', uuid(b.consulta)).eq('org_id', u.org_id).select('id').single()); return { ok: true }; }
     case 'ad_prueba': { // test entries stay on file but leave the counts
       const es_prueba = b.es_prueba === true; let lead = b.lead ? uuid(b.lead) : null;
       if (b.consulta) { const c = ok(await db.from('tele_consults').update({ es_prueba }).eq('id', uuid(b.consulta)).select('lead_id').single()) as J; lead = c.lead_id; }

@@ -135,6 +135,7 @@
       (menores ? '<fieldset class="ts-doc" data-tutor hidden disabled><legend><b>Madre, padre o tutor</b></legend><p class="ts-nota">El paciente es menor de edad. Necesitas estar presente toda la consulta y mostrar tu identificación. Si elegiste algo más, solo aplica para mayores de 18 años.</p><label class="ts-campo"><span>Tu nombre completo</span><input name="tutor_nombre" required></label><label class="ts-campo"><span>Parentesco</span><select name="tutor_parentesco" required><option value="">Elige</option><option>Madre</option><option>Padre</option><option>Tutor legal</option></select></label><label class="ts-campo"><span>Últimos 4 caracteres de tu INE o pasaporte</span><input name="tutor_id" required maxlength="4" autocomplete="off"></label><label class="ts-check"><input type="checkbox" name="tutor_presente" required><span>Estaré presente durante toda la consulta</span></label></fieldset>' : '') +
       '<h3>Documentos</h3>' + D.config.consentimientos.sort(function (a, b) { return Object.keys(ETIQ).indexOf(a.type) - Object.keys(ETIQ).indexOf(b.type); }).map(function (c) { return '<div class="ts-doc"><label class="ts-check"><input type="checkbox" name="c_' + esc(c.type) + '"' + (c.type === 'transcripcion' ? '' : ' required') + '><span>' + esc(ETIQ[c.type] || c.title) + '</span></label><details><summary class="ts-liga">Leer documento</summary><pre>' + esc(c.content) + '</pre></details></div>'; }).join('') +
       '<label class="ts-campo"><span data-firma>Firma escribiendo tu nombre completo</span><input name="firma" required autocomplete="off"></label>' + error + '<button class="ts-btn" data-ev="enviar_datos">Guardar mis datos</button><button type="button" class="ts-texto" data-despues data-ev="hacerlo_despues">Hacerlo después</button><p class="ts-nota">Tu firma queda guardada con fecha y hora en tu expediente.</p>' + EMERGENCIA + '</form>', 'datos');
+    if (!M.rechazo()) api('datos_vistos', { t: D.t }).catch(function () {});
   }
   var edad = function (s) { var p = s.split('-').map(Number), n = new Date(), a = n.getFullYear() - p[0]; if (n.getMonth() + 1 < p[1] || (n.getMonth() + 1 === p[1] && n.getDate() < p[2])) a--; return a; };
   var MENOR = 'La consulta por video es para mayores de 18 años. Te esperamos en sucursal.';
@@ -154,7 +155,7 @@
       contacto(d);
       D.intento = D.intento || nuevoIntento(); // same number if the answer gets lost and they tap again: one request only
       var r;
-      try { r = await api('reservar', { intento: D.intento, inicio: D.hora || undefined, ahora: D.ahora, toco_ahora: D.tocoAhora, oferta: D.oferta, origen: origen, prueba: prueba, nombre: d.nombre, telefono: d.telefono, email: d.email, sitio_web: d.sitio_web }); } catch (e) {
+      try { r = await api('reservar', { intento: D.intento, inicio: D.hora || undefined, ahora: D.ahora, toco_ahora: D.tocoAhora, oferta: D.oferta, origen: origen, sin_medir: M.rechazo(), prueba: prueba, nombre: d.nombre, telefono: d.telefono, email: d.email, sitio_web: d.sitio_web }); } catch (e) {
         if (e.codigo !== 'HORARIO') throw e;
         M.error('api:reservar:horario_ocupado'); D.intento = ''; D.hora = ''; D.inicio = await pedirInicio(); pasoHorario('Ese horario se acaba de ocupar. Elige otro; tus datos siguen aquí.'); return;
       }
@@ -164,7 +165,7 @@
       pasoDatos();
     },
     lista: async function (d) { // service off or no doctors: contact only
-      contacto(d); await api('lead', { oferta: D.oferta || null, origen: origen, prueba: prueba, nombre: d.nombre, telefono: d.telefono, email: d.email, sitio_web: d.sitio_web }); M.logro('contacto'); enviado();
+      contacto(d); await api('lead', { oferta: D.oferta || null, origen: origen, sin_medir: M.rechazo(), prueba: prueba, nombre: d.nombre, telefono: d.telefono, email: d.email, sitio_web: d.sitio_web }); M.logro('contacto'); enviado();
       pantalla('<div class="ts-tarjeta"><h2>Recibimos tus datos</h2><p>Te escribiremos por correo o a tu celular en cuanto podamos atenderte.</p>' + EMERGENCIA + '<a class="ts-btn ts-claro" href="/sitio/consulta-en-sucursal">Ver consulta en sucursal</a></div>');
     },
     datos: async function (d) {
@@ -177,7 +178,7 @@
   };
   document.addEventListener('submit', async function (e) {
     var f = e.target.closest && e.target.closest('form[data-paso]'); if (!f) return;
-    e.preventDefault(); fallo('');
+    e.preventDefault(); fallo(''); M.intento(f.dataset.paso);
     var falta = f.querySelector(':invalid:not(fieldset)');
     if (falta && f.dataset.paso === 'datos') { M.error('valida:' + falta.name); fallo(falta.type === 'checkbox' ? 'Acepta los documentos para continuar' : 'Completa los campos que faltan'); falta.focus(); return; }
     var d = {}; new FormData(f).forEach(function (v, k) { d[k] = v; });

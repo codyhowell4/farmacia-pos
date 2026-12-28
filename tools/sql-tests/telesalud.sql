@@ -200,15 +200,22 @@ do $$ declare a uuid := gen_random_uuid(); b uuid := gen_random_uuid(); c uuid :
   perform tele_registrar_eventos(o, 'k', a, 'zz_camp', 'x', false, '[{"t":"vista","e":"pagina"},{"t":"paso","e":"horario"},{"t":"toque","e":"dia_2","p":"horario"},{"t":"paso","e":"contacto"}]');
   perform tele_registrar_eventos(o, 'k', b, 'zz_camp', 'x', true, '[{"t":"vista","e":"pagina"},{"t":"logro","e":"datos"}]');
   perform tele_registrar_eventos(o, 'k', c, 'zz_camp', 'x', false, '[{"t":"vista","e":"pagina"},{"t":"toque","e":"cookies_rechazar"}]');
-  j := tele_embudo_pagina(o, now() - interval '1 hour', now() + interval '1 hour', 'zz_camp');
-  insert into t_res (prueba, ok, detalle) values ('embudo: pasos, sin pruebas ni rechazos', (select string_agg(x->>'personas', ',' order by (x->>'paso')::int) from jsonb_array_elements(j->'pasos') x) = '1,1,1,0,0,0,0' and j->>'rechazaron' = '1', j::text);
+  perform tele_registrar_eventos(o, 'k', c, 'zz_camp', 'x', false, '[{"t":"toque","e":"dia_2"}]');
+  insert into t_res (prueba, ok) select 'rechazar: borra lo enviado y no guarda más', count(*) = 1 and bool_and(elemento = 'cookies_rechazar' and campana is null) from tele_eventos where sesion = c;
+  perform tele_registrar_eventos(o, 'k', gen_random_uuid(), 'zz_camp', null, false, '[{"t":"vista","e":"pagina"}]', '{"dispositivo":"movil","navegador":"instagram","referente":"l.instagram.com","visita":"nueva"}');
+  insert into tele_leads (id, org_id, nombre, telefono, email, origen) values (b, o, 'Prueba', '55', 'r1@prueba.invalid', '{"utm_campaign":"zz_camp","dispositivo":"movil"}');
+  update tele_consults set lead_id = b, gestion = 'no_asistio', correo_admin = 'enviado', correo_paciente = 'fallo' where token_hash = 'res1';
+  j := tele_embudo_completo(o, now() - interval '1 hour', now() + interval '1 hour', 'zz_camp');
+  insert into t_res (prueba, ok, detalle) values ('embudo: página y solicitudes, sin pruebas ni rechazos', (select string_agg(p || ':' || t, ',' order by p) from (select (x->>'paso')::int p, sum((x->>'n')::int) t from jsonb_array_elements(j->'detalle') x group by 1) y) = '1:2,2:1,3:1,6:1,9:1,10:1' and (j->>'rechazaron')::int >= 1 and j->'correos'->>'paciente_fallo' = '1', (j->'detalle')::text);
+  j := tele_embudo_completo(o, now() - interval '1 hour', now() + interval '1 hour', 'zz_camp', 'movil');
+  insert into t_res (prueba, ok) select 'embudo: filtro por dispositivo', sum((x->>'n')::int) filter (where x->>'paso' = '1') = 1 from jsonb_array_elements(j->'detalle') x;
   insert into rate_limit_events (bucket, key) select 'tele-evento', 'lleno' from generate_series(1, 300);
   insert into t_res (prueba, ok) values ('eventos: límite por conexión', tele_registrar_eventos(o, 'lleno', gen_random_uuid(), null, null, false, '[{"t":"vista","e":"pagina"}]') = 0);
   begin insert into tele_eventos (org_id, sesion, tipo, elemento) values (o, a, 'toque', 'ana@correo.com'); insert into t_res (prueba, ok) values ('eventos: no acepta un correo', false);
   exception when check_violation then insert into t_res (prueba, ok) values ('eventos: no acepta un correo', true); end;
   insert into t_res (prueba, ok) select 'eventos: público y cuentas sin acceso a la tabla', bool_and(not has_table_privilege(r, 'public.tele_eventos', p)) from unnest(array['anon','authenticated']) r, unnest(array['select','insert','update','delete']) p;
   insert into t_res (prueba, ok) select 'funciones nuevas solo para el servidor', count(*) = 4 and bool_and(not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute') and has_function_privilege('service_role', p.oid, 'execute'))
-    from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('tele_slots_publicos','tele_reservar','tele_registrar_eventos','tele_embudo_pagina');
+    from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('tele_slots_publicos','tele_reservar','tele_registrar_eventos','tele_embudo_completo');
 end $$;
 select n, prueba, ok, detalle from t_res order by ok, n;
 rollback;
