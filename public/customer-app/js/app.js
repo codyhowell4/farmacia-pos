@@ -23,7 +23,7 @@ import { FastingTracker, SleepTracker, CheckInSystem } from './tracking.js';
 import { NotificationManager } from './notifications.js';
 import { renderPulsera } from './pulsera.js?v=6';
 import { startIconizer } from './icons.js?v=2';
-import { setAnalyticsConsent, trackPage, track as gaTrack, startClickTracking } from './ga.js?v=1';
+import { setAnalyticsConsent, trackPage, track as gaTrack, startClickTracking } from './ga.js?v=2';
 import { startHealthSync, clearHealthLocal } from './healthsync.js?v=1';
 import { registerApolo, renderInicio, renderMonedas, renderAhorro, renderChequeo, getApoloStreak, renderMiControl, renderBienestar, renderWelcome, renderAuthLoading } from './apolo.js?v=5';
 
@@ -144,6 +144,11 @@ document.addEventListener('DOMContentLoaded', () => {
   // Supabase password-recovery links land here with tokens in the URL hash
   // (#access_token=...&type=recovery). Show the reset form instead of the
   // normal start page; the hash stays until the password update succeeds.
+  const vincular = new URLSearchParams((window.location.hash || '').slice(1)).get('vincular');
+  if (vincular) {
+    try { sessionStorage.setItem('apolo_vincular', vincular); } catch (e) { /* private mode */ }
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+  }
   isPasswordRecovery = /[#&]type=recovery\b/.test(window.location.hash || '');
   
   // Public "firma primero" link (?firma=1): guests sign the 3 consent
@@ -3332,6 +3337,11 @@ function renderPage(page) {
     if (saludNav) saludNav.classList.add('active');
   }
 
+  // Leaving the telesalud section stops its polling
+  if (window.__tele) { window.__tele.destruir(); window.__tele = null; }
+  // Private link opened from the website: attach those visits to this account
+  if (currentAuthUser && page !== 'telesalud' && teleVincular()) { page = 'telesalud'; currentPage = 'telesalud'; }
+
   if (page !== 'salud') trackPage(page);
   switch(page) {
     case 'inicio': renderInicio(); break;
@@ -3340,6 +3350,7 @@ function renderPage(page) {
     case 'ahorro': renderAhorro(); break;
     case 'chequeo': renderChequeo(); break;
     case 'consulta': renderConsulta(); break;
+    case 'telesalud': renderTelesalud(); break;
     case 'salud': renderSalud(); break;
     case 'pulsera': renderPulsera(); break;
     case 'membresias': renderMembresias(); break;
@@ -9368,6 +9379,28 @@ function getGuideContent(guideId) {
 // CONSULTA PAGE - Chat, Video, In-Person
 // ============================================
 
+// ── TELESALUD (videoconsulta gratis, recetas, pedidos, paquete, chat) ──
+// Same screens as apolofarmacia.com.mx/consulta (site/assets/telesalud.js),
+// signed in with the account instead of a private link.
+function teleVincular() { try { return sessionStorage.getItem('apolo_vincular') || ''; } catch (e) { return ''; } }
+
+async function renderTelesalud() {
+  mainContent.innerHTML = `
+    <div style="padding: 1.25rem 1rem; background: #1E2A8A; color: white;"><h1 style="margin: 0; font-size: 1.4rem; font-weight: 800;">Consulta por video</h1><p style="margin: .35rem 0 0; font-size: .95rem;">Tus citas, recetas, pedidos, paquete y mensajes</p></div>
+    <div id="tele-app" style="padding: 16px;" data-track-skip></div>`;
+  const caja = document.getElementById('tele-app');
+  const cfg = window.farmaciaSupabaseConfig;
+  if (!window.ApoloTele || !cfg) { caja.innerHTML = '<p>No hay conexión. Intenta de nuevo.</p>'; return; }
+  const jwt = async () => (await window.farmaciaSupabase.auth.getSession()).data.session?.access_token;
+  const t = teleVincular();
+  if (t) {
+    sessionStorage.removeItem('apolo_vincular');
+    try { await window.ApoloTele.cliente({ url: cfg.URL, anon: cfg.ANON_KEY, jwt })('vincular', { t }); showToast('Tus consultas ya están en tu cuenta'); } catch (e) { showToast(e.message); }
+  }
+  if (currentPage !== 'telesalud' || !caja.isConnected) return;
+  window.__tele = window.ApoloTele.montar(caja, { url: cfg.URL, anon: cfg.ANON_KEY, pk: cfg.STRIPE_PUBLISHABLE_KEY, jwt, enApp: true });
+}
+
 function renderConsulta() {
   const ICON_VIDEO = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#1E2A8A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 8-6 4 6 4V8Z"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>';
   const ICON_HOSPITAL = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#1E2A8A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6v4"/><path d="M14 10h-4"/><path d="M14 14h-4"/><path d="M14 18h-4"/><path d="M18 12h2a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2h2"/><path d="M18 22V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v18"/></svg>';
@@ -9393,6 +9426,12 @@ function renderConsulta() {
       <div style="font-size: 0.72rem; font-weight: 700; letter-spacing: 0.16em; color: #1E2A8A; margin: 0 4px 12px;">ELIGE CÓMO QUIERES CONSULTAR:</div>
 
       <!-- Oculto por ahora — restaurar cuando se habilite Chat Médico: tarjeta "💬 Chat Médico" (showChatConsulta) -->
+
+      <!-- Telesalud -->
+      <div onclick="goPage('telesalud')" style="background: #1E2A8A; border-radius: 18px; padding: 18px 16px; margin-bottom: 14px; cursor: pointer; color: white;">
+        <div style="font-weight: 800; font-size: 1.15rem; margin-bottom: 3px;">Consulta gratis por video</div>
+        <div style="font-size: 0.9rem; line-height: 1.45;">Agenda, entra a tu videollamada y revisa tus recetas, pedidos y mensajes.</div>
+      </div>
 
       <!-- Video Consulta -->
       <div onclick="showVideoConsulta()" style="background: linear-gradient(135deg, #ffffff, #f3f5fd); border-radius: 18px; padding: 18px 16px; margin-bottom: 14px; cursor: pointer; box-shadow: 0 6px 20px rgba(20,27,94,0.08); display: flex; align-items: center; gap: 14px;">

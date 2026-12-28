@@ -54,6 +54,7 @@
       window['ga-disable-' + GA_ID] = false;
     }
     hide();
+    document.dispatchEvent(new CustomEvent('apolo-cookies', { detail: value }));
   }
 
   function show() {
@@ -70,7 +71,7 @@
     banner.setAttribute('aria-label', 'Aviso de cookies');
     banner.setAttribute('data-section', 'cookies');
     banner.innerHTML =
-      '<p>Usamos cookies propias y de Google Analytics para medir el uso del sitio. Consulta nuestro <a href="/aviso-de-privacidad#sitio-web" data-track-skip>Aviso de privacidad</a>.</p>' +
+      '<p>Usamos cookies propias, de Google Analytics y, en la página de consulta, de Meta para medir el uso del sitio y los anuncios. Consulta nuestro <a href="/aviso-de-privacidad#sitio-web" data-track-skip>Aviso de privacidad</a>.</p>' +
       '<div class="ck-actions"><button type="button" class="ck-reject" data-track-skip>Rechazar</button>' +
       '<button type="button" class="ck-accept" data-track-label="cookies_aceptar">Aceptar</button></div>';
     banner.querySelector('.ck-reject').addEventListener('click', function () { choose('rejected'); });

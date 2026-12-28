@@ -1,0 +1,145 @@
+-- Telesalud end-to-end checks with two doctor accounts. Run INSIDE a transaction that is
+-- rolled back (see docs/TELESALUD.md): it creates fake users and leaves nothing.
+create temp table t_res (n serial, prueba text, ok boolean, detalle text) on commit drop;
+grant all on t_res to authenticated; grant usage on sequence t_res_n_seq to authenticated;
+create temp table t_ids (k text primary key, v uuid) on commit drop;
+grant select on t_ids to authenticated;
+create function pg_temp.id(p text) returns uuid language sql as $$ select v from t_ids where k = p $$;
+create function pg_temp.soy(p uuid) returns void language plpgsql as $$
+begin perform set_config('request.jwt.claims', json_build_object('sub', p, 'role', 'authenticated')::text, true); end $$;
+
+insert into t_ids values ('org', (select id from organizations order by created_at limit 1));
+do $$
+declare k text; u uuid;
+begin
+  foreach k in array array['docA','docB','docStore','admin'] loop
+    u := gen_random_uuid();
+    insert into auth.users (id, instance_id, aud, role, email, raw_user_meta_data) values
+      (u, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', k || '@prueba.invalid', json_build_object('full_name', 'Prueba ' || k)::jsonb);
+    update profiles set role = case when k = 'admin' then 'admin' else 'doctor' end where id = u;
+    if k <> 'admin' then
+      insert into doctor_profiles (profile_id, license_number, is_active, availability) values (u, '1234567', true,
+        (select jsonb_object_agg(d, '[["00:00","23:59"]]'::jsonb) from unnest(array['mon','tue','wed','thu','fri','sat','sun']) d));
+    end if;
+    insert into t_ids values (k, u);
+  end loop;
+  insert into tele_doctors (profile_id, org_id, estado, solo_tele, en_linea, last_seen) values
+    (pg_temp.id('docA'), pg_temp.id('org'), 'aprobado', true, true, now()),
+    (pg_temp.id('docB'), pg_temp.id('org'), 'aprobado', true, true, now());
+  foreach k in array array['pac1','pac2','pacNadie'] loop
+    insert into customers (org_id, full_name, email, date_of_birth) values (pg_temp.id('org'), 'Paciente ' || k, k || '@prueba.invalid', '1990-01-01') returning id into u;
+    insert into t_ids values (k, u);
+  end loop;
+  insert into tele_offers (slug, nombre, descripcion, genera_comision) values ('zz_prueba', 'Prueba', 'x', true);
+  foreach k in array array['pac1','pac2'] loop
+    insert into tele_consults (org_id, token_hash, oferta, customer_id, email, telefono, ubicacion, estado, en_cola_desde, paciente_visto_at)
+    values (pg_temp.id('org'), k, 'zz_prueba', pg_temp.id(k), k || '@prueba.invalid', '5500000000', 'CDMX', 'espera', now(), now()) returning id into u;
+    insert into t_ids values ('con_' || k, u);
+  end loop;
+  -- other doctors must not interfere with the assertions below
+  update tele_doctors set estado = 'suspendido' where profile_id not in (pg_temp.id('docA'), pg_temp.id('docB'));
+end $$;
+
+-- dispatch: first tick rings one doctor per patient; second one adds the other
+select tele_tick();
+insert into t_res (prueba, ok, detalle) select 'primer aviso: un solo médico por paciente', count(*) = 2, count(*)::text from tele_alerts where consult_id in (pg_temp.id('con_pac1'), pg_temp.id('con_pac2'));
+update tele_consults set ultimo_aviso_at = now() - interval '31 seconds' where id = pg_temp.id('con_pac1');
+select tele_tick();
+insert into t_res (prueba, ok, detalle) select 'a los 30 s suena también el siguiente médico', count(*) = 2, count(*)::text from tele_alerts where consult_id = pg_temp.id('con_pac1') and estado = 'sonando';
+
+-- before anyone accepts, both doctors may see a first-time waiting patient
+select pg_temp.soy(pg_temp.id('docB')); set local role authenticated;
+insert into t_res (prueba, ok) select 'B ve al paciente nuevo en espera', exists (select 1 from customers where id = pg_temp.id('pac1'));
+insert into t_res (prueba, ok, detalle) select 'B no ve a nadie más', count(*) = 2, count(*)::text from customers where id not in (select id from customers where profile_id = pg_temp.id('docB'));
+reset role; select set_config('request.jwt.claims', '', true);
+
+select tele_aceptar(pg_temp.id('con_pac1'), pg_temp.id('docA'));
+do $$ begin perform tele_aceptar(pg_temp.id('con_pac1'), pg_temp.id('docB')); insert into t_res (prueba, ok) values ('segundo médico no puede tomar la misma consulta', false);
+exception when others then insert into t_res (prueba, ok, detalle) values ('segundo médico no puede tomar la misma consulta', sqlerrm = 'YA_TOMADA', sqlerrm); end $$;
+do $$ begin perform tele_aceptar(pg_temp.id('con_pac2'), pg_temp.id('docA')); insert into t_res (prueba, ok) values ('un médico no toma dos consultas a la vez', false);
+exception when others then insert into t_res (prueba, ok, detalle) values ('un médico no toma dos consultas a la vez', sqlerrm = 'MEDICO_OCUPADO', sqlerrm); end $$;
+select tele_aceptar(pg_temp.id('con_pac2'), pg_temp.id('docB'));
+
+-- doctor A writes historia, note, receta for their patient
+select pg_temp.soy(pg_temp.id('docA')); set local role authenticated;
+insert into historia_clinica (org_id, customer_id, doctor_id, padecimiento_actual, created_by) values (pg_temp.id('org'), pg_temp.id('pac1'), pg_temp.id('docA'), 'x', pg_temp.id('docA'));
+insert into consulta_notes (org_id, appointment_id, customer_id, doctor_id, padecimiento_actual, diagnostico, plan, pronostico, modality, created_by)
+  select pg_temp.id('org'), id, customer_id, doctor_id, 'x', 'x', 'x', 'x', 'video', doctor_id from appointments where customer_id = pg_temp.id('pac1');
+insert into prescriptions (org_id, customer_id, doctor_id, patient_name, prescription_number, created_by, appointment_id, medications)
+  select pg_temp.id('org'), pg_temp.id('pac1'), pg_temp.id('docA'), 'Paciente pac1', '', pg_temp.id('docA'), id, '[{"medication":"PRUEBA"}]' from appointments where customer_id = pg_temp.id('pac1');
+insert into t_res (prueba, ok) select 'A ve su paciente, nota y receta',
+  exists (select 1 from customers where id = pg_temp.id('pac1')) and exists (select 1 from consulta_notes where customer_id = pg_temp.id('pac1')) and exists (select 1 from prescriptions where customer_id = pg_temp.id('pac1'));
+insert into t_res (prueba, ok) select 'A no ve al paciente de B', not exists (select 1 from customers where id = pg_temp.id('pac2')) and not exists (select 1 from appointments where customer_id = pg_temp.id('pac2'));
+insert into t_res (prueba, ok, detalle) select 'A (solo telesalud) no ve ventas, gastos ni membresías', (select count(*) from sales) + (select count(*) from expenses) + (select count(*) from memberships) = 0, '';
+do $$ begin insert into prescriptions (org_id, customer_id, doctor_id, patient_name, prescription_number, created_by) values (pg_temp.id('org'), pg_temp.id('pac2'), pg_temp.id('docA'), 'x', '', pg_temp.id('docA'));
+  insert into t_res (prueba, ok) values ('A no puede recetar al paciente de B', false); exception when insufficient_privilege then insert into t_res (prueba, ok) values ('A no puede recetar al paciente de B', true); end $$;
+do $$ begin insert into appointments (org_id, customer_id, doctor_id, appointment_date, status) values (pg_temp.id('org'), pg_temp.id('pac2'), pg_temp.id('docA'), now(), 'confirmed');
+  insert into t_res (prueba, ok) values ('A no puede auto-asignarse al paciente de B', false); exception when insufficient_privilege then insert into t_res (prueba, ok) values ('A no puede auto-asignarse al paciente de B', true); end $$;
+do $$ begin perform * from tele_doctor_bank; insert into t_res (prueba, ok) values ('A no lee tablas bancarias', false); exception when insufficient_privilege then insert into t_res (prueba, ok) values ('A no lee tablas bancarias', true); end $$;
+do $$ begin update customers set email = 'otro@x' where id = pg_temp.id('pac1'); insert into t_res (prueba, ok) values ('A no cambia el correo del paciente', false); exception when others then insert into t_res (prueba, ok, detalle) values ('A no cambia el correo del paciente', true, sqlerrm); end $$;
+update customers set height = 170, medical_history = '{"alergias":[]}' where id = pg_temp.id('pac1');
+insert into t_res (prueba, ok) select 'A sí actualiza datos clínicos', height = 170 from customers where id = pg_temp.id('pac1');
+update appointments set status = 'completed', consulta_ended_at = now() where customer_id = pg_temp.id('pac1');
+reset role;
+select pg_temp.soy(pg_temp.id('docB')); set local role authenticated;
+insert into t_res (prueba, ok) select 'B no ve paciente, nota, receta ni historia de A', not exists (select 1 from customers where id = pg_temp.id('pac1')) and not exists (select 1 from consulta_notes where customer_id = pg_temp.id('pac1'))
+  and not exists (select 1 from prescriptions where customer_id = pg_temp.id('pac1')) and not exists (select 1 from historia_clinica where customer_id = pg_temp.id('pac1'));
+do $$ begin perform * from pos_search_customers('Paciente'); insert into t_res (prueba, ok) values ('B no usa el buscador de clientes del POS', false); exception when others then insert into t_res (prueba, ok, detalle) values ('B no usa el buscador de clientes del POS', true, sqlerrm); end $$;
+reset role;
+-- in-store doctor (org staff): same rule
+select pg_temp.soy(pg_temp.id('docStore')); set local role authenticated;
+insert into t_res (prueba, ok, detalle) select 'médico de sucursal nuevo no ve pacientes ajenos', count(*) = 0, count(*)::text from customers where profile_id is distinct from pg_temp.id('docStore');
+insert into t_res (prueba, ok, detalle) select 'médico de sucursal sí ve inventario', count(*) > 0, count(*)::text from inventory;
+insert into customers (org_id, full_name, email) values (pg_temp.id('org'), 'Registrado por médico', 'r@prueba.invalid');
+insert into t_res (prueba, ok) select 'médico registra paciente y lo sigue viendo', exists (select 1 from customers where full_name = 'Registrado por médico');
+insert into appointments (org_id, customer_id, doctor_id, appointment_date, status) select org_id, id, pg_temp.id('docStore'), now(), 'confirmed' from customers where full_name = 'Registrado por médico';
+do $$ begin perform * from pos_search_customers('a'); insert into t_res (prueba, ok) values ('médico de sucursal no usa buscador POS', false); exception when others then insert into t_res (prueba, ok) values ('médico de sucursal no usa buscador POS', true); end $$;
+reset role;
+select pg_temp.soy(pg_temp.id('admin')); set local role authenticated;
+insert into t_res (prueba, ok, detalle) select 'admin ve a todos', (select count(*) from customers) > 90 and (select count(*) from sales) > 0, (select count(*)::text from customers);
+insert into t_res (prueba, ok, detalle) select 'admin usa buscador POS', count(*) > 0, count(*)::text from pos_search_customers('a');
+reset role; select set_config('request.jwt.claims', '', true);
+
+insert into t_res (prueba, ok, detalle) select 'consulta completada = $50 al médico', count(*) = 1 and min(monto) = 50, min(monto)::text from tele_payout_items where consult_id = pg_temp.id('con_pac1') and tipo = 'consulta';
+-- paid orders
+do $$
+declare v_inv record; o1 uuid; o2 uuid; r jsonb;
+begin
+  select id, name, quantity, price into v_inv from inventory where quantity >= 3 and coalesce(expiration_date, '2099-01-01') > current_date and controlled_group is null and coalesce(item_type,'product') = 'product' limit 1;
+  insert into t_ids values ('inv', v_inv.id);
+  r := jsonb_build_array(jsonb_build_object('inventory_id', v_inv.id, 'name', v_inv.name, 'cantidad', 2, 'precio', 100, 'receta', true));
+  insert into tele_orders (org_id, consult_id, customer_id, doctor_id, oferta, tipo, prescription_id, nombre, renglones, subtotal, envio, total, cp, estado, stripe_payment_intent)
+  select pg_temp.id('org'), pg_temp.id('con_pac1'), pg_temp.id('pac1'), pg_temp.id('docA'), 'zz_prueba', 'paquete', (select id from prescriptions where customer_id = pg_temp.id('pac1')), 'P', r, 1000, 0, 1000, '06700', 'por_pagar', 'pi_1' returning id into o1;
+  insert into tele_orders (org_id, consult_id, customer_id, doctor_id, oferta, tipo, nombre, renglones, subtotal, envio, total, cp, estado, stripe_payment_intent)
+  select pg_temp.id('org'), pg_temp.id('con_pac1'), pg_temp.id('pac1'), pg_temp.id('docA'), 'zz_prueba', 'receta', 'P', r, 200, 50, 250, '06700', 'por_pagar', 'pi_2' returning id into o2;
+  begin perform tele_marcar_pagado(o1, 'pi_1', 999); insert into t_res (prueba, ok) values ('monto distinto se rechaza', false);
+  exception when others then insert into t_res (prueba, ok, detalle) values ('monto distinto se rechaza', sqlerrm = 'MONTO_NO_COINCIDE', sqlerrm); end;
+  perform tele_marcar_pagado(o1, 'pi_1', 1000); perform tele_marcar_pagado(o1, 'pi_1', 1000);
+  insert into t_res (prueba, ok, detalle) select 'pago crea UNA venta con total correcto', count(*) = 1 and sum(s.total) = 1000 and (select sum(price*quantity) from sale_items where sale_id = min(s.id::text)::uuid) = 1000, sum(s.total)::text from sales s where s.customer_id = pg_temp.id('pac1');
+  insert into t_res (prueba, ok, detalle) select 'descuenta existencias', quantity = v_inv.quantity - 2, quantity::text from inventory where id = v_inv.id;
+  perform tele_marcar_pagado(o2, 'pi_2', 250);
+  insert into t_res (prueba, ok, detalle) select 'comisión 10% solo en la primera venta', count(*) = 1 and sum(monto) = 100, sum(monto)::text from tele_payout_items where tipo = 'comision' and paciente_clave = 'pac1@prueba.invalid';
+  update tele_orders set entrega = 'en_camino' where id = o2;
+  begin perform tele_reembolsado(o2, 're_2'); insert into t_res (prueba, ok) values ('no hay reembolso después de enviar', false);
+  exception when others then insert into t_res (prueba, ok, detalle) values ('no hay reembolso después de enviar', sqlerrm = 'YA_ENVIADO', sqlerrm); end;
+  perform tele_reembolsado(o1, 're_1');
+  insert into t_res (prueba, ok, detalle) select 'reembolso regresa existencias y revierte comisión', (select quantity from inventory where id = v_inv.id) = v_inv.quantity - 2 and sum(monto) = 0, sum(monto)::text from tele_payout_items where tipo in ('comision','ajuste') and order_id = o1;
+end $$;
+-- returning patient: only their own doctor; booking respects it too
+insert into tele_consults (org_id, token_hash, oferta, customer_id, email, telefono, ubicacion) values (pg_temp.id('org'), 'vuelve', 'zz_prueba', pg_temp.id('pac1'), 'pac1@prueba.invalid', '55', 'CDMX');
+insert into t_ids select 'con_vuelve', id from tele_consults where token_hash = 'vuelve';
+insert into t_res (prueba, ok) select 'paciente que regresa: solo su médico', tele_puede_tomar(pg_temp.id('con_vuelve'), pg_temp.id('docA')) and not tele_puede_tomar(pg_temp.id('con_vuelve'), pg_temp.id('docB'));
+do $$ declare v timestamptz; a uuid; begin
+  select min(inicio) into v from tele_slots_medico((now() at time zone 'America/Mexico_City')::date, 3) where doctor_id = pg_temp.id('docA');
+  a := tele_agendar(pg_temp.id('con_vuelve'), v);
+  insert into t_res (prueba, ok, detalle) select 'agenda con su médico', doctor_id = pg_temp.id('docA') and appointment_date = v, v::text from appointments where id = a;
+  insert into t_res (prueba, ok) select 'el horario agendado deja de ofrecerse', not exists (select 1 from tele_slots_medico((v at time zone 'America/Mexico_City')::date, 1) where doctor_id = pg_temp.id('docA') and inicio = v);
+end $$;
+-- 3 minutes without a doctor
+insert into tele_consults (org_id, token_hash, oferta, customer_id, email, telefono, ubicacion, estado, en_cola_desde, paciente_visto_at)
+ values (pg_temp.id('org'), 'tarde', 'zz_prueba', pg_temp.id('pacNadie'), 'n@prueba.invalid', '55', 'CDMX', 'espera', now() - interval '181 seconds', now());
+select tele_tick();
+insert into t_res (prueba, ok, detalle) select 'a los 3 min: ofrecer cita y avisar al admin', estado = 'sin_medico' and aviso_admin_pendiente, estado from tele_consults where token_hash = 'tarde';
+do $$ begin insert into doctor_efirma (profile_id, cer_base64, key_base64) values (pg_temp.id('docA'), 'x', 'LLAVE'); insert into t_res (prueba, ok) values ('la base rechaza guardar una llave privada', false);
+exception when check_violation then insert into t_res (prueba, ok) values ('la base rechaza guardar una llave privada', true); end $$;
+select n, prueba, ok, detalle from t_res order by ok, n;

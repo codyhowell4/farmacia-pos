@@ -4,7 +4,7 @@ import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   BarChart3, Calendar, Users, UserCircle,
-  LogOut, Menu, X, Package,
+  LogOut, Menu, X, Package, Video,
 } from 'lucide-react';
 import ApoloBrand from '@/components/ApoloBrand';
 import { Button } from '@/components/ui/button';
@@ -17,8 +17,11 @@ import DoctorProfile from '@/components/doctor/DoctorProfile';
 import DoctorInventory from '@/components/doctor/DoctorInventory';
 import DoctorReports from '@/components/doctor/DoctorReports';
 import PatientWorkspace from '@/components/doctor/PatientWorkspace';
+import DoctorTelesalud from '@/components/doctor/DoctorTelesalud';
+import TeleLlamada from '@/components/doctor/TeleLlamada';
+import { TeleProvider, useTele } from '@/components/telesalud/TeleContext';
 
-const DoctorDashboard = () => {
+const DoctorPortal = () => {
   const { logout, user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -27,10 +30,16 @@ const DoctorDashboard = () => {
   const role = user?.role;
   const isSecretary = role === 'secretary';
   const canSeeAll = role === 'doctor' || role === 'admin';
+  // Doctors who only do telesalud have no store screens (inventory, reports,
+  // walk-in queue): the database hides that data from them.
+  const { estado: teleEstado } = useTele();
+  const enTelesalud = role === 'doctor' && !!teleEstado?.medico;
+  const soloTele = enTelesalud && teleEstado.medico.solo_tele;
   const homePath = canSeeAll ? '/doctor' : '/doctor/appointments';
 
   const getCurrentTab = () => {
     const path = location.pathname;
+    if (path.includes('/telesalud')) return 'telesalud';
     if (path.includes('/appointments')) return 'appointments';
     if (path.includes('/inventory')) return 'inventory';
     if (path.includes('/expiring')) return 'inventory'; // legacy route, redirects
@@ -41,7 +50,7 @@ const DoctorDashboard = () => {
     return 'overview';
   };
 
-  const [activeTab, setActiveTab] = useState(getCurrentTab());
+  const activeTab = getCurrentTab();
 
   const handleLogout = async () => {
     await logout();
@@ -50,13 +59,15 @@ const DoctorDashboard = () => {
 
   const allNavItems = [
     { id: 'overview', label: 'Resumen', icon: BarChart3, path: '/doctor', roles: ['doctor', 'admin'] },
+    ...(enTelesalud ? [{ id: 'telesalud', label: 'Telesalud', icon: Video, path: '/doctor/telesalud', roles: ['doctor'] }] : []),
     { id: 'appointments', label: 'Citas', icon: Calendar, path: '/doctor/appointments', roles: ['doctor', 'admin', 'secretary', 'nurse'] },
     { id: 'customers', label: 'Pacientes', icon: Users, path: '/doctor/customers', roles: ['doctor', 'admin', 'nurse'] },
     { id: 'inventory', label: 'Inventario', icon: Package, path: '/doctor/inventory', roles: ['doctor', 'admin', 'nurse'] },
     { id: 'reports', label: 'Reportes', icon: BarChart3, path: '/doctor/reports', roles: ['doctor', 'admin'] },
     { id: 'profile', label: 'Mi perfil', icon: UserCircle, path: '/doctor/profile', roles: ['doctor', 'admin', 'secretary', 'nurse'] },
   ];
-  const navItems = allNavItems.filter((item) => item.roles.includes(role));
+  const navItems = allNavItems.filter((item) => item.roles.includes(role)
+    && (!soloTele || ['telesalud', 'customers', 'profile'].includes(item.id)));
 
   const SideNav = () => (
     <nav className="space-y-2">
@@ -66,7 +77,6 @@ const DoctorDashboard = () => {
           <button
             key={item.id}
             onClick={() => {
-              setActiveTab(item.id);
               navigate(item.path);
               setIsMenuOpen(false);
             }}
@@ -107,7 +117,7 @@ const DoctorDashboard = () => {
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                {(role === 'doctor' || role === 'admin') && <DoctorClockIn />}
+                {(role === 'doctor' || role === 'admin') && !soloTele && <DoctorClockIn />}
                 <Button onClick={handleLogout} variant="outline" className="flex items-center space-x-2">
                   <LogOut className="w-4 h-4" />
                   <span className="hidden sm:inline">Cerrar sesión</span>
@@ -157,7 +167,9 @@ const DoctorDashboard = () => {
             </aside>
             <main className="lg:col-span-9 xl:col-span-10">
               <Routes>
-                <Route path="/" element={canSeeAll ? <DoctorOverview /> : <Navigate to="/doctor/appointments" replace />} />
+                <Route path="/" element={soloTele ? <Navigate to="/doctor/telesalud" replace /> : canSeeAll ? <DoctorOverview /> : <Navigate to="/doctor/appointments" replace />} />
+                <Route path="/telesalud" element={<DoctorTelesalud />} />
+                <Route path="/telesalud/:consultaId" element={<TeleLlamada />} />
                 <Route path="/appointments" element={<DoctorAppointments />} />
                 <Route path="/customers" element={isSecretary ? <Navigate to="/doctor/appointments" replace /> : <DoctorCustomers />} />
                 <Route path="/customers/:customerId" element={isSecretary ? <Navigate to="/doctor/appointments" replace /> : <PatientWorkspace />} />
@@ -174,5 +186,11 @@ const DoctorDashboard = () => {
     </>
   );
 };
+
+const DoctorDashboard = () => (
+  <TeleProvider>
+    <DoctorPortal />
+  </TeleProvider>
+);
 
 export default DoctorDashboard;

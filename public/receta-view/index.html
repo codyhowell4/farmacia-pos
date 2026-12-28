@@ -42,6 +42,10 @@
     .rx-doctor-info .underline { display: inline-block; min-width: 1.7in; border-bottom: 1px solid #1E2A8A; margin-left: 4px; }
     .rx-header-right { display: flex; align-items: flex-start; gap: 0.12in; }
     .rx-caduceus { width: 0.5in; height: 0.68in; flex-shrink: 0; padding-top: 0.05in; }
+    .rx-qr-block { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 0.05in; flex-shrink: 0; }
+    .rx-qr-block svg { width: 0.72in; height: 0.72in; display: block; }
+    .rx-qr-caption { font-size: 5.5pt; text-align: center; max-width: 0.9in; line-height: 1.25; }
+    .rx-qr-fragment { font-size: 5pt; font-family: monospace; text-align: center; max-width: 1.1in; line-height: 1.3; word-break: break-all; }
     .rx-body { display: flex; gap: 0.14in; margin-top: 0.06in; flex: 1; min-height: 0; position: relative; }
     .rx-vitals { width: 1.05in; font-size: 8pt; line-height: 1.75; flex-shrink: 0; border-right: 1px solid #1E2A8A; padding-right: 0.08in; }
     .rx-vitals label { font-weight: 700; display: inline-block; width: 0.5in; font-size: 6.5pt; }
@@ -125,7 +129,7 @@
       }
       function age(dob) {
         if (!dob) return '';
-        var b = new Date(dob), t = new Date(), a = t.getFullYear() - b.getFullYear();
+        var b = new Date(String(dob).slice(0, 10) + 'T12:00:00'), t = new Date(), a = t.getFullYear() - b.getFullYear();
         var m = t.getMonth() - b.getMonth();
         if (m < 0 || (m === 0 && t.getDate() < b.getDate())) a--;
         return String(a);
@@ -150,7 +154,7 @@
       }
       window.addEventListener('resize', fit);
 
-      function render(rx, customer) {
+      function render(rx, customer, qr) {
         var meds = Array.isArray(rx.medications) && rx.medications.length ? rx.medications
           : rx.medication ? [{ medication: rx.medication, dosage: rx.dosage, frequency: rx.frequency, duration: rx.duration, notes: rx.notes }] : [];
         var rxDate = parts(rx.prescription_date || rx.created_at);
@@ -200,6 +204,7 @@
                     '<div><label>CÉDULA:</label><span class="underline">' + esc(rx.doctor_license_number || '') + '</span></div>' +
                     (rx.doctor_escuela ? '<div><label>ESCUELA:</label><span class="underline">' + esc(rx.doctor_escuela) + '</span></div>' : '') +
                   '</div>' +
+                  (qr ? '<div class="rx-qr-block">' + qr + '<div class="rx-qr-caption">Firma electrónica. Verifique la firma escaneando el código o en app.apolofarmacia.com.mx/verifica</div><div class="rx-qr-fragment">Fragmento de firma: ' + esc(rx.signature.slice(0, 32)) + '</div></div>' : '') +
                   '<svg class="rx-caduceus" viewBox="0 0 48 64" fill="none" stroke="#1E2A8A" stroke-width="2" stroke-linecap="round">' +
                     '<path d="M24 12 C18 3 8 3 4 9 C10 9 14 11 17 15 C12 15 8 18 7 22 C12 20 16 21 19 23" />' +
                     '<path d="M24 12 C30 3 40 3 44 9 C38 9 34 11 31 15 C36 15 40 18 41 22 C36 20 32 21 29 23" />' +
@@ -266,6 +271,19 @@
         if (!id) return fail('Falta el identificador de la receta.');
         var sb = window.farmaciaSupabase;
         if (!sb) return fail('No hay conexión. Revisa tu internet e intenta de nuevo.');
+        // Telesalud: private link token (#t=) or the app session (#s=1). The
+        // function checks access and returns the verification QR.
+        var h = new URLSearchParams(location.hash.slice(1)), t = h.get('t');
+        if (t || h.get('s')) {
+          history.replaceState(null, '', location.pathname + location.search);
+          document.querySelector('.topbar a').style.display = t ? 'none' : '';
+          var ses = (await sb.auth.getSession()).data.session;
+          var cfg = { url: window.farmaciaSupabaseConfig.URL, anon: window.farmaciaSupabaseConfig.ANON_KEY };
+          var resp = await fetch(cfg.url + '/functions/v1/telesalud', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: cfg.anon, Authorization: 'Bearer ' + (ses && !t ? ses.access_token : cfg.anon) }, body: JSON.stringify({ accion: 'receta', receta: id, t: t || undefined }) });
+          var datos = await resp.json();
+          if (!resp.ok) return fail(esc(datos.error || 'No pudimos abrir tu receta.'));
+          return render(datos.receta, datos.paciente, datos.qr);
+        }
         var user = (await sb.auth.getUser()).data.user;
         if (!user) return fail('Inicia sesión en la app para ver tu receta.<br><br><a href="/customer-app/" style="color:#1E2A8A; font-weight:700;">Ir a la app</a>');
 

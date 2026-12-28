@@ -597,14 +597,20 @@ Deno.serve(async (req) => {
   try {
     const env = Deno.env.toObject();
 
-    // Shared-secret gate for pg_cron (R2-28): fail CLOSED. A missing
-    // CRON_SECRET is a misconfiguration, not an unauthenticated window.
+    // Shared-secret gate for pg_cron (R2-28): fail CLOSED. Two accepted
+    // secrets: the CRON_SECRET env value (manual runs) and the internal cron
+    // token that lives only in Supabase Vault, which pg_cron and the enqueue
+    // trigger send (check_internal_cron_token, service role only).
     const cronSecret = env.CRON_SECRET || '';
-    if (!cronSecret) {
-      console.error('[send-notifications] CRON_SECRET is not configured; refusing request');
-      return jsonResponse({ error: 'Error interno. Inténtalo de nuevo.' }, 500);
+    const presented = req.headers.get('x-cron-secret') || '';
+    let authorized = cronSecret !== '' && presented === cronSecret;
+    if (!authorized && presented) {
+      const { data: tokenOk, error: tokenErr } = await supabaseAdmin(env)
+        .rpc('check_internal_cron_token', { p_token: presented });
+      if (tokenErr) console.error('[send-notifications] token check failed:', tokenErr);
+      authorized = tokenOk === true;
     }
-    if ((req.headers.get('x-cron-secret') || '') !== cronSecret) {
+    if (!authorized) {
       return jsonResponse({ error: 'No autorizado' }, 401);
     }
 
@@ -643,6 +649,15 @@ Deno.serve(async (req) => {
     } catch (hbErr) {
       console.error('[send-notifications] heartbeat failed:', hbErr);
     }
+
+    // Never send stale messages: anything more than 24 h late (for example
+    // after an outage) is parked as 'held' for the owner to review.
+    const { error: holdError } = await supabase
+      .from('notification_queue')
+      .update({ status: 'held', error: 'Más de 24 h de retraso; no enviado' })
+      .eq('status', 'pending')
+      .lt('scheduled_for', new Date(Date.now() - 24 * 3600 * 1000).toISOString());
+    if (holdError) throw holdError;
 
     const { data: rows, error: fetchError } = await supabase
       .from('notification_queue')

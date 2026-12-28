@@ -15,6 +15,8 @@ import AdminDashboard from '@/pages/AdminDashboard';
 import PoSDashboard from '@/pages/PoSDashboard';
 import InventoryDashboard from '@/pages/InventoryDashboard';
 import DoctorDashboard from '@/pages/DoctorDashboard';
+import RegistroMedicoPage from '@/pages/RegistroMedicoPage';
+import EmpaquePage from '@/pages/EmpaquePage';
 import { AuthProvider } from '@/contexts/AuthContext';
 import { ShiftProvider } from '@/contexts/ShiftContext';
 import { LockProvider } from '@/contexts/LockContext';
@@ -61,6 +63,15 @@ function App() {
             <Route path="/membresias/terminos" element={<MembershipTermsPage />} />
             <Route path="/membresia-negocios" element={<MembresiaNegociosPage />} />
             <Route path="/membresia-negocios/activar" element={<MembresiaNegociosSetupPage />} />
+            <Route path="/registro-medico" element={<RegistroMedicoPage />} />
+            <Route
+              path="/empaque"
+              element={
+                <ProtectedRoute allowedRoles={['admin', 'pos', 'inventory']}>
+                  <EmpaquePage />
+                </ProtectedRoute>
+              }
+            />
             <Route
               path="/admin/*"
               element={

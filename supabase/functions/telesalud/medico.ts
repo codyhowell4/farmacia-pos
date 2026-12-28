@@ -1,0 +1,227 @@
+// Doctor side: invitation sign-up, online status, alerts, call, packages.
+import { ajustes, correo, correosAdmin, correoValido, conRol, db, edad, exige, Falla, hoyMx, ipDe, J, limite, lunesDe, ok, pase, sala, sha256, stripe, telValido, txt, uuid, Usuario, whatsappListo } from './lib.ts';
+import { articulosPaquete, correoVisita, envioPara, faltaEnReceta, finalizarPago, problemaPaquete, recetasDe, rxValida, vigencia } from './pedidos.ts';
+import { anularPendiente } from './paciente.ts';
+
+const DIAS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+export const horarioValido = (h: J): J => {
+  const r: J = {};
+  for (const d of DIAS) {
+    const v = (Array.isArray(h?.[d]) ? h[d] : []) as string[][];
+    r[d] = v.filter((x) => /^([01]\d|2[0-3]):[0-5]\d$/.test(x?.[0]) && /^([01]\d|2[0-3]):[0-5]\d$/.test(x?.[1]) && x[0] < x[1]).slice(0, 4).map((x) => [x[0], x[1]]);
+  }
+  return r;
+};
+// Official CLABE check digit (weights 3-7-1).
+export const clabeValida = (v: unknown) => {
+  const c = String(v ?? '').replace(/\s/g, '');
+  exige(/^\d{18}$/.test(c), 'La CLABE debe tener 18 dígitos');
+  const s = [...c.slice(0, 17)].reduce((t, d, i) => t + (Number(d) * [3, 7, 1][i % 3]) % 10, 0);
+  exige((10 - (s % 10)) % 10 === Number(c[17]), 'Revisa tu CLABE: algún dígito no coincide');
+  return c;
+};
+const invitacion = async (token: unknown) => {
+  const { data: i } = await db.from('tele_invites').select('*').eq('token_hash', await sha256(txt(token, 100))).maybeSingle();
+  exige(i && !i.revoked_at && !i.used_at && Date.parse(i.expires_at) > Date.now(), 'Esta invitación ya no es válida. Pide una nueva a la farmacia.', 410);
+  return i as J;
+};
+const registro = async (req: Request, b: J) => {
+  await limite('tele-registro', ipDe(req), 10, 60);
+  const i = await invitacion(b.invitacion); const s = await ajustes();
+  const nombre = txt(b.nombre, 120), email = correoValido(b.email), cedula = String(b.cedula || '').replace(/\D/g, ''), telefono = telValido(b.telefono);
+  exige(nombre.split(' ').length >= 2, 'Escribe tu nombre completo');
+  exige(/^\d{7,8}$/.test(cedula), 'La cédula profesional debe tener 7 u 8 dígitos');
+  exige(typeof b.password === 'string' && b.password.length >= 10 && /[A-Za-z]/.test(b.password) && /\d/.test(b.password), 'La contraseña debe tener al menos 10 caracteres, con letras y números');
+  exige(txt(b.escuela, 160), 'Escribe la institución que expidió tu título');
+  const clabe = clabeValida(b.clabe), titular = txt(b.titular, 120); exige(titular, 'Escribe el titular de la cuenta');
+  const horario = horarioValido(b.horario); exige(Object.values(horario).some((v) => (v as unknown[]).length), 'Agrega al menos un horario');
+  exige(b.acepta === true, 'Acepta los términos para continuar');
+  // Claim the invitation first so it cannot be used twice at the same time.
+  exige((await db.from('tele_invites').update({ used_at: new Date().toISOString() }).eq('id', i.id).is('used_at', null).select('id').maybeSingle()).data, 'Esta invitación ya se usó.', 410);
+  let uid = '';
+  try {
+    const { data, error } = await db.auth.admin.createUser({ email, password: b.password, email_confirm: true, user_metadata: { full_name: nombre } });
+    if (error) throw new Falla(/already|exist|registered/i.test(error.message) ? 'Ese correo ya tiene una cuenta. Usa otro o pide a la farmacia que active la tuya.' : 'No pudimos crear tu cuenta. Revisa tus datos.', 409);
+    uid = data.user.id;
+    ok(await db.from('profiles').update({ role: 'doctor', full_name: nombre, email, phone: telefono, org_id: s.org_id }).eq('id', uid).select('id').single());
+    await db.from('customers').delete().eq('profile_id', uid); // row the sign-up trigger makes for customers
+    // is_active stays false: in-store screens never assign walk-ins to them
+    ok(await db.from('doctor_profiles').insert({ profile_id: uid, license_number: cedula, specialty: txt(b.especialidad, 80) || 'Medicina general', escuela: txt(b.escuela, 160), phone: telefono, availability: horario, is_active: false }).select('id').single());
+    ok(await db.from('tele_doctors').insert({ profile_id: uid, org_id: s.org_id, estado: 'pendiente', solo_tele: true, telefono, alerta_whatsapp: b.alerta_whatsapp === true, terminos_aceptados_at: new Date().toISOString() }).select('profile_id').single());
+    ok(await db.from('tele_doctor_bank').insert({ profile_id: uid, clabe, banco: txt(b.banco, 60) || null, titular }).select('profile_id').single());
+    await db.from('tele_invites').update({ used_by: uid }).eq('id', i.id);
+  } catch (e) {
+    if (uid) {
+      for (const t of ['tele_doctor_bank', 'tele_doctors', 'doctor_profiles']) await db.from(t).delete().eq('profile_id', uid);
+      await db.from('customers').delete().eq('profile_id', uid); await db.from('profiles').delete().eq('id', uid); await db.auth.admin.deleteUser(uid);
+    }
+    await db.from('tele_invites').update({ used_at: null }).eq('id', i.id);
+    throw e;
+  }
+  await correo(await correosAdmin(s), 'Nuevo médico por aprobar', { titulo: 'Un médico terminó su registro', parrafos: [`${nombre}, cédula ${cedula}. Verifica la cédula en el Registro Nacional de Profesionistas y apruébale en el panel.`], boton: ['Revisar médico', 'https://app.apolofarmacia.com.mx/admin/telesalud'], pie: 'Aviso interno.' });
+  return { ok: true, email };
+};
+
+const mio = async (u: Usuario) => (await db.from('tele_doctors').select('*').eq('profile_id', u.id).maybeSingle()).data as J | null;
+const consultaMia = async (u: Usuario, id: unknown) => {
+  const { data: c } = await db.from('tele_consults').select('*').eq('id', uuid(id)).eq('doctor_id', u.id).maybeSingle();
+  exige(c, 'Esta consulta no está asignada a ti.', 403); return c as J;
+};
+const resumen = async (c: J) => {
+  const [{ data: cli }, { data: of }] = await Promise.all([
+    db.from('customers').select('id,full_name,date_of_birth,sexo,guardian_name,guardian_relationship').eq('id', c.customer_id).single(),
+    db.from('tele_offers').select('nombre,preguntas').eq('slug', c.oferta).single()]);
+  return { id: c.id, estado: c.estado, oferta: of?.nombre, cita: c.appointment_id, paciente: { id: cli!.id, nombre: cli!.full_name, edad: cli!.date_of_birth ? edad(cli!.date_of_birth) : null, sexo: cli!.sexo },
+    tutor: c.es_menor ? `${cli!.guardian_name} (${cli!.guardian_relationship})` : null, ubicacion: c.ubicacion, motivo: c.motivo,
+    respuestas: ((of?.preguntas || []) as J[]).filter((q) => !q.urgente).map((q) => ({ texto: q.texto, si: !!c.respuestas?.[q.id] })),
+    programada: c.programada, en_cola_desde: c.en_cola_desde, aceptada_at: c.aceptada_at, paciente_conectado: !!c.paciente_visto_at && Date.now() - Date.parse(c.paciente_visto_at) < 45000, transcripcion: c.consentimiento_transcripcion };
+};
+const estado = async (u: Usuario, b: J) => {
+  const d = await mio(u); const s = await ajustes();
+  if (!d) return { medico: null };
+  if (d.estado === 'aprobado' && d.en_linea && b.latido) await db.from('tele_doctors').update({ last_seen: new Date().toISOString() }).eq('profile_id', u.id);
+  const vacio = Promise.resolve({ data: [] as J[] }); const ap = d.estado === 'aprobado';
+  const [al, act, ag, nm, pagos, banco, fir] = await Promise.all([
+    ap ? db.from('tele_alerts').select('consult_id,tele_consults!inner(*)').eq('doctor_id', u.id).eq('estado', 'sonando').eq('tele_consults.estado', 'espera') : vacio,
+    ap ? db.from('tele_consults').select('*').eq('doctor_id', u.id).eq('estado', 'aceptada').order('aceptada_at', { ascending: false }) : vacio,
+    ap ? db.from('tele_consults').select('*').eq('doctor_id', u.id).eq('estado', 'agendada').gte('programada', new Date(Date.now() - 36e5).toISOString()).order('programada').limit(20) : vacio,
+    db.from('tele_messages').select('id', { count: 'exact', head: true }).eq('doctor_id', u.id).eq('de', 'paciente').is('leido_at', null),
+    db.from('tele_payout_items').select('tipo,monto').eq('doctor_id', u.id).is('payout_id', null),
+    db.from('tele_doctor_bank').select('clabe,banco,titular').eq('profile_id', u.id).maybeSingle(),
+    db.from('doctor_efirma').select('cert_serial').eq('profile_id', u.id).maybeSingle(),
+  ]);
+  return {
+    ahora: new Date().toISOString(),
+    medico: { estado: d.estado, en_linea: d.en_linea, solo_tele: d.solo_tele, telefono: d.telefono, alerta_whatsapp: d.alerta_whatsapp, whatsapp_listo: whatsappListo(s),
+      pago_consulta: Number(d.pago_consulta ?? s.pago_consulta), comision_pct: s.comisiones_habilitadas ? Number(d.comision_pct ?? s.comision_pct) : 0, efirma: !!fir.data?.cert_serial,
+      banco: banco.data ? { banco: banco.data.banco, titular: banco.data.titular, clabe: '•••• ' + banco.data.clabe.slice(-4) } : null },
+    alertas: await Promise.all(((al.data || []) as J[]).map(async (x) => { const r = await resumen(x.tele_consults); return { ...r, paciente: { nombre: r.paciente.nombre.split(' ')[0], edad: r.paciente.edad } }; })),
+    activas: await Promise.all(((act.data || []) as J[]).map(resumen)), agenda: await Promise.all(((ag.data || []) as J[]).map(resumen)),
+    mensajes_nuevos: nm.count || 0, por_cobrar: ((pagos.data || []) as J[]).reduce((t, x) => t + Number(x.monto), 0),
+  };
+};
+const aceptar = async (u: Usuario, id: string) => {
+  const { data: cita, error } = await db.rpc('tele_aceptar', { p_consult: id, p_doctor: u.id });
+  if (error) {
+    const m: J = { YA_TOMADA: 'Otro médico ya tomó esta consulta.', MEDICO_OCUPADO: 'Termina tu consulta actual antes de tomar otra.', NO_ASIGNADO: 'Este paciente ya tiene médico asignado.', MEDICO_NO_APROBADO: 'Tu cuenta todavía no está aprobada.' };
+    const k = Object.keys(m).find((x) => error.message.includes(x)); if (!k) throw error; throw new Falla(m[k], 409, k);
+  }
+  const c = await consultaMia(u, id); const r = await resumen(c);
+  await sala(c);
+  const notas = [`Telesalud: ${r.oferta}`, r.motivo ? `Motivo: ${r.motivo}` : '', `Ubicación referida: ${r.ubicacion}`, `Cuestionario: ${r.respuestas.map((x) => `${x.texto} ${x.si ? 'Sí' : 'No'}`).join(' · ')}`, r.tutor ? `Tutor presente: ${r.tutor}` : ''].filter(Boolean).join('\n');
+  await db.from('appointments').update({ notes: notas }).eq('id', cita).is('notes', null);
+  return { consulta: r };
+};
+
+const llamada = async (c: J) => {
+  const { data: peds } = await db.from('tele_orders').select('*').eq('consult_id', c.id).neq('tipo', 'renovacion').order('created_at', { ascending: false });
+  for (const o of peds || []) if (o.estado === 'por_pagar' && o.stripe_payment_intent) { // real-time paid/pending
+    const pi = await stripe('GET', 'payment_intents/' + o.stripe_payment_intent).catch(() => null);
+    if (pi?.status === 'succeeded') { await finalizarPago(o, pi); o.estado = 'pagado'; }
+  }
+  const rxs = c.appointment_id ? await recetasDe([c.appointment_id]) : [];
+  return { consulta: await resumen(c), recetas: rxs.map((r) => ({ id: r.id, folio: r.prescription_number, vence: vigencia(r), medicamentos: (r.medications || []).map((m: J) => m.medication) })),
+    pedidos: (peds || []).map((o) => ({ id: o.id, tipo: o.tipo, package_id: o.package_id, nombre: o.nombre, total: Number(o.total), estado: o.estado })) };
+};
+const paquetes = async (c: J) => {
+  const [ps, lab, rxs] = await Promise.all([
+    db.from('tele_packages').select('*').eq('oferta', c.oferta).eq('estado', 'activo').order('nivel'),
+    db.from('inventory').select('id,name,price,department').eq('org_id', c.org_id).ilike('department', 'LABORATORIO%').gt('price', 0).order('name'),
+    c.appointment_id ? recetasDe([c.appointment_id]) : []]);
+  const rx = rxs.find((r) => rxValida(r)) || null;
+  return {
+    paquetes: await Promise.all((ok(ps) as J[]).map(async (p) => { const it = await articulosPaquete(p.id); const prob = problemaPaquete(p, it) || faltaEnReceta(it, rx);
+      return { id: p.id, nivel: p.nivel, nombre: p.nombre, descripcion: p.descripcion, incluye: p.incluye, precio: Number(p.precio), requiere_receta: p.requiere_receta, problema: prob,
+        receta_pide: it.filter((i) => i.es_receta).map((i) => ({ principio: i.principio, producto: i.inventory.name, cantidad: i.cantidad })) }; })),
+    laboratorios: (ok(lab) as J[]).map((x) => ({ id: x.id, nombre: x.name, precio: Number(x.price) })),
+  };
+};
+const limpiar = async (c: J, tipo: string[]) => {
+  const { data } = await db.from('tele_orders').select('*').eq('consult_id', c.id).in('tipo', tipo).in('estado', ['recomendado', 'por_pagar', 'rechazado']);
+  for (const o of data || []) await anularPendiente(o);
+};
+const recomendar = async (u: Usuario, b: J) => {
+  const c = await consultaMia(u, b.consulta); const s = await ajustes();
+  exige(c.estado === 'aceptada', 'Solo puedes recomendar durante la consulta.', 409);
+  const p = ok(await db.from('tele_packages').select('*').eq('id', uuid(b.paquete)).eq('oferta', c.oferta).single()) as J;
+  const it = await articulosPaquete(p.id); const rx = (await recetasDe([c.appointment_id])).find((r) => r.doctor_id === u.id && rxValida(r)) || null;
+  const prob = problemaPaquete(p, it) || faltaEnReceta(it, rx) || (p.requiere_receta && !rx ? 'Primero genera y firma la receta de esta consulta' : null);
+  exige(!prob, prob || '', 409);
+  exige(!(await db.from('tele_orders').select('id').eq('consult_id', c.id).eq('tipo', 'paquete').eq('estado', 'pagado').limit(1).maybeSingle()).data, 'El paciente ya pagó un paquete en esta consulta.', 409);
+  // Clicking the same package twice must not replace what the patient is paying.
+  const { data: igual } = await db.from('tele_orders').select('id').eq('consult_id', c.id).eq('package_id', p.id).eq('prescription_id', rx?.id || '00000000-0000-0000-0000-000000000000').eq('subtotal', Number(p.precio)).in('estado', ['recomendado', 'por_pagar']).limit(1).maybeSingle();
+  if (igual) return { pedido: igual.id };
+  await limpiar(c, ['paquete', 'receta']);
+  const sub = Number(p.precio), envio = envioPara(s, sub);
+  // Line prices: list price, scaled down only if the list total exceeds the package price.
+  const lista = it.reduce((t, i) => t + Number(i.inventory.price) * i.cantidad, 0); const f = lista > sub ? sub / lista : 1;
+  const o = ok(await db.from('tele_orders').insert({ org_id: c.org_id, consult_id: c.id, customer_id: c.customer_id, doctor_id: u.id, oferta: c.oferta, tipo: 'paquete', package_id: p.id, prescription_id: rx?.id || null, nombre: p.nombre,
+    renglones: it.map((i) => ({ inventory_id: i.inventory_id, name: i.inventory.name, cantidad: i.cantidad, precio: Math.floor(Number(i.inventory.price) * f * 100) / 100, receta: i.es_receta })), subtotal: sub, envio, total: sub + envio }).select('id').single()) as J;
+  return { pedido: o.id };
+};
+const recomendarLab = async (u: Usuario, b: J) => {
+  const c = await consultaMia(u, b.consulta); exige(c.estado === 'aceptada', 'Solo puedes pedir estudios durante la consulta.', 409);
+  const ids = [...new Set((b.estudios || []).map(uuid))].slice(0, 12); exige(ids.length, 'Elige al menos un estudio');
+  const inv = ok(await db.from('inventory').select('id,name,price').in('id', ids).ilike('department', 'LABORATORIO%').gt('price', 0)) as J[]; exige(inv.length === ids.length, 'Algún estudio ya no está disponible');
+  await limpiar(c, ['laboratorio']); const sub = inv.reduce((t, x) => t + Number(x.price), 0);
+  const o = ok(await db.from('tele_orders').insert({ org_id: c.org_id, consult_id: c.id, customer_id: c.customer_id, doctor_id: u.id, oferta: c.oferta, tipo: 'laboratorio', nombre: 'Estudios de laboratorio',
+    renglones: inv.map((x) => ({ inventory_id: x.id, name: x.name, cantidad: 1, precio: Number(x.price), receta: false })), subtotal: sub, envio: 0, total: sub }).select('id').single()) as J;
+  return { pedido: o.id };
+};
+
+const mensajes = async (u: Usuario, b: J) => {
+  if (b.paciente) {
+    const cid = uuid(b.paciente);
+    exige((await db.from('tele_consults').select('id').eq('doctor_id', u.id).eq('customer_id', cid).limit(1).maybeSingle()).data, 'Este paciente no está asignado a ti.', 403);
+    if (b.texto) { ok(await db.from('tele_messages').insert({ org_id: u.org_id, customer_id: cid, hilo: 'medico', doctor_id: u.id, de: 'medico', autor_id: u.id, texto: String(b.texto).trim().slice(0, 2000) }).select('id').single()); }
+    await db.from('tele_messages').update({ leido_at: new Date().toISOString() }).eq('doctor_id', u.id).eq('customer_id', cid).eq('de', 'paciente').is('leido_at', null);
+    return { mensajes: ok(await db.from('tele_messages').select('id,de,texto,created_at').eq('doctor_id', u.id).eq('customer_id', cid).order('created_at').limit(500)) };
+  }
+  const { data: cs } = await db.from('tele_consults').select('customer_id, customers(full_name)').eq('doctor_id', u.id).in('estado', ['aceptada', 'completada', 'agendada']).order('created_at', { ascending: false }).limit(500);
+  const { data: ms } = await db.from('tele_messages').select('customer_id,de,texto,created_at,leido_at').eq('doctor_id', u.id).order('created_at', { ascending: false }).limit(1000);
+  const m = new Map<string, J>();
+  for (const c of (cs || []) as J[]) if (!m.has(c.customer_id)) { const x = (ms || []).filter((y) => y.customer_id === c.customer_id);
+    m.set(c.customer_id, { id: c.customer_id, nombre: c.customers?.full_name, ultimo: x[0]?.texto || null, fecha: x[0]?.created_at || null, nuevos: x.filter((y) => y.de === 'paciente' && !y.leido_at).length }); }
+  return { hilos: [...m.values()].sort((a, z) => String(z.fecha || '').localeCompare(String(a.fecha || ''))) };
+};
+
+export const medico = async (accion: string, req: Request, b: J): Promise<J | null> => {
+  if (accion === 'dr_invitacion') { const i = await invitacion(b.invitacion); return { nombre: i.nombre, email: i.email }; }
+  if (accion === 'dr_registro') return await registro(req, b);
+  if (!accion.startsWith('dr_')) return null;
+  const u = await conRol(req, ['doctor']);
+  if (accion === 'dr_estado') return await estado(u, b);
+  const d = await mio(u); exige(d, 'Tu cuenta no está activada en telesalud.', 403);
+  if (accion === 'dr_perfil') {
+    const c: J = {}; if (b.telefono !== undefined) c.telefono = telValido(b.telefono); if (typeof b.alerta_whatsapp === 'boolean') c.alerta_whatsapp = b.alerta_whatsapp;
+    if (Object.keys(c).length) ok(await db.from('tele_doctors').update(c).eq('profile_id', u.id).select('profile_id').single());
+    if (b.clabe) { ok(await db.from('tele_doctor_bank').upsert({ profile_id: u.id, clabe: clabeValida(b.clabe), banco: txt(b.banco, 60) || null, titular: txt(b.titular, 120) || u.full_name, updated_at: new Date().toISOString() }).select('profile_id').single()); }
+    return { ok: true };
+  }
+  exige(d.estado === 'aprobado', 'Tu cuenta todavía no está aprobada para ver pacientes.', 403);
+  switch (accion) {
+    case 'dr_linea': ok(await db.from('tele_doctors').update({ en_linea: b.en_linea === true, last_seen: new Date().toISOString() }).eq('profile_id', u.id).select('profile_id').single()); return { en_linea: b.en_linea === true };
+    case 'dr_aceptar': return await aceptar(u, uuid(b.consulta));
+    case 'dr_pasar': await db.from('tele_alerts').update({ estado: 'rechazada' }).eq('consult_id', uuid(b.consulta)).eq('doctor_id', u.id).eq('estado', 'sonando');
+      await db.from('tele_consults').update({ ultimo_aviso_at: null }).eq('id', uuid(b.consulta)).eq('estado', 'espera'); await db.rpc('tele_tick'); return { ok: true };
+    case 'dr_entrar': { const c = await consultaMia(u, b.consulta); exige(c.estado === 'aceptada', 'Esta consulta ya terminó.', 409); const s = await ajustes();
+      return { url: await sala(c), token: await pase(c, u.full_name, true), transcribir: s.transcripcion_habilitada && c.consentimiento_transcripcion }; }
+    case 'dr_llamada': return await llamada(await consultaMia(u, b.consulta));
+    case 'dr_paquetes': return await paquetes(await consultaMia(u, b.consulta));
+    case 'dr_recomendar': return await recomendar(u, b);
+    case 'dr_recomendar_lab': return await recomendarLab(u, b);
+    case 'dr_retirar': { const c = await consultaMia(u, b.consulta); await limpiar(c, ['paquete', 'laboratorio']); return { ok: true }; }
+    case 'dr_transcripcion': { const c = await consultaMia(u, b.consulta); exige(c.consentimiento_transcripcion, 'El paciente no autorizó la transcripción.', 403);
+      const l = ((b.lineas || []) as J[]).slice(0, 5000).map((x) => ({ quien: x.quien === 'medico' ? 'medico' : 'paciente', texto: txt(x.texto, 1000), t: txt(x.t, 30) })).filter((x) => x.texto); if (!l.length) return { ok: true };
+      const { error } = await db.from('tele_transcripts').insert({ org_id: c.org_id, consult_id: c.id, appointment_id: c.appointment_id, customer_id: c.customer_id, doctor_id: u.id, lineas: l }); if (error && error.code !== '23505') throw error; return { ok: true }; }
+    case 'dr_terminada': { const c = await consultaMia(u, b.consulta); exige(c.estado === 'completada', 'Primero guarda la nota de la consulta.', 409); await correoVisita(c.id); return { ok: true }; }
+    case 'dr_no_llego': { const c = await consultaMia(u, b.consulta); exige(c.estado === 'aceptada', 'Esta consulta ya terminó.', 409);
+      exige(!(await recetasDe([c.appointment_id])).length, 'Ya hay una receta firmada: termina la consulta con su nota.', 409);
+      ok(await db.from('appointments').update({ status: 'cancelled', cancelled_reason: 'El paciente no se conectó (telesalud)' }).eq('id', c.appointment_id).select('id')); return { ok: true }; }
+    case 'dr_mensajes': return await mensajes(u, b);
+    case 'dr_pagos': { const it = ok(await db.from('tele_payout_items').select('tipo,oferta,base,pct,monto,semana,created_at,payout_id').eq('doctor_id', u.id).order('created_at', { ascending: false }).limit(300)) as J[];
+      const pg = ok(await db.from('tele_payouts').select('id,semana,total,referencia,pagado_at').eq('doctor_id', u.id).order('semana', { ascending: false }).limit(60)); return { movimientos: it, pagos: pg, semana: lunesDe(hoyMx()) }; }
+    case 'dr_horario': ok(await db.from('doctor_profiles').update({ availability: horarioValido(b.horario) }).eq('profile_id', u.id).select('id').single()); return { ok: true };
+  }
+  return null;
+};

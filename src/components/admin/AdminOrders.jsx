@@ -7,6 +7,7 @@ import { useToast } from '@/components/ui/use-toast';
 import { getSales, updateSaleStatus, decrementInventoryItem, incrementInventory, getInventoryQuantity, createNotification, saleStockAlreadyTaken } from '@/lib/db';
 import { formatMXN } from '@/lib/currency';
 import { fmtDateTime } from '@/lib/dateFormat';
+import PedidosTelesalud from '@/components/telesalud/PedidosTelesalud';
 
 const statusConfig = {
   pending:    { label: 'Pendiente',   className: 'bg-yellow-100 text-yellow-800' },
@@ -44,7 +45,8 @@ const AdminOrders = () => {
     setIsLoading(true);
     try {
       const data = await getSales();
-      setSales(data || []);
+      // Telesalud orders have their own panel (paid by card, refunds by Stripe).
+      setSales((data || []).filter((s) => s.salesperson !== 'Telesalud'));
     } catch (e) {
       console.error(e);
       toast({ title: 'Error', description: 'No se pudieron cargar los pedidos', variant: 'destructive' });
@@ -232,6 +234,8 @@ const AdminOrders = () => {
           <p className="text-sm text-slate-500 mt-1">Gestiona los pedidos de clientes.</p>
         </div>
       </div>
+
+      <PedidosTelesalud />
 
       <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
         <div className="flex flex-col sm:flex-row gap-4 mb-4">

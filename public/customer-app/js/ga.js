@@ -123,7 +123,7 @@ export function startClickTracking() {
   document.addEventListener('click', (e) => {
     if (!enabled) return;
     const el = e.target.closest('button, [role="button"], a.nav-item, a.menu-item');
-    if (!el || el.disabled) return;
+    if (!el || el.disabled || el.closest('[data-track-skip]')) return;
     let label = cleanLabel(el.getAttribute('data-ga-label') || el.getAttribute('aria-label') || el.innerText || el.textContent);
     if (!label) return;
     if (SENSITIVE_PATHS.test(currentPath) && !el.hasAttribute('data-ga-label') && !GENERIC_LABELS.has(label.toLowerCase())) label = 'opcion';

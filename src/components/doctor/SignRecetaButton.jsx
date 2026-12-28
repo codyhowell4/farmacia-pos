@@ -6,17 +6,16 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import { PenLine } from 'lucide-react';
-import { getMyEfirma } from '@/lib/db';
 import { logAudit, AUDIT_ACTIONS } from '@/lib/auditLog';
 import {
-  hasStoredEfirma, signRecetaWithPassword, readFileAsBase64,
+  hasStoredEfirma, getEfirmaDispositivo, signRecetaWithPassword, readFileAsBase64,
   setEfirmaSessionPassword,
 } from '@/lib/efirma';
 import { useAuth } from '@/contexts/AuthContext';
 
 /**
  * Electronic signature (e.firma/FIEL) flow for a receta.
- * STORED FILES: doctor saved their .cer/.key in Mi perfil — only the
+ * STORED: the encrypted .key is on this device (Mi perfil) — only the
  * password is needed here; optionally keep it unlocked for the session
  * so new recetas are auto-signed.
  * ONE-OFF FILES: upload .cer/.key just for this signature (never stored).
@@ -35,7 +34,7 @@ const SignRecetaButton = ({ prescription, customer, onSigned }) => {
 
   useEffect(() => {
     if (!open || !user?.id) return;
-    getMyEfirma()
+    getEfirmaDispositivo(user.id)
       .then(setEfirma)
       .catch(() => setEfirma(null));
   }, [open, user?.id]);
@@ -117,7 +116,7 @@ const SignRecetaButton = ({ prescription, customer, onSigned }) => {
               <div className="space-y-3 rounded-md border p-3">
                 <h4 className="text-sm font-semibold">Firmar con tu e.firma guardada</h4>
                 <p className="text-xs text-muted-foreground">
-                  Usando los archivos .cer/.key de tu perfil
+                  Usando la e.firma guardada en este dispositivo
                   {efirma?.cert_serial ? ` (cert ${efirma.cert_serial})` : ''}.
                 </p>
                 <div>
@@ -152,9 +151,9 @@ const SignRecetaButton = ({ prescription, customer, onSigned }) => {
               <div className="space-y-3 rounded-md border p-3">
                 <h4 className="text-sm font-semibold">Firmar con e.firma (FIEL)</h4>
                 <p className="text-xs text-muted-foreground">
-                  Sube tus archivos .cer y .key del SAT y escribe la contraseña de tu
-                  llave privada. Los archivos solo se usan para generar la firma y no
-                  se guardan. Para no subirlos cada vez, guárdalos una vez en
+                  Elige tus archivos .cer y .key del SAT y escribe la contraseña de tu
+                  llave privada. La firma se hace en este dispositivo: tu llave y tu
+                  contraseña no se envían. Para no elegirlos cada vez, guárdalos en
                   <strong> Mi perfil → Firma electrónica</strong>.
                 </p>
                 <div className="space-y-2">

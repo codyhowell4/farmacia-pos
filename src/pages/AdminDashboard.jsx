@@ -6,7 +6,7 @@ import {
   Users, Package, ShoppingCart, LogOut, BarChart3, Ticket, Menu, X, Clock, Shield,
   Settings, Truck, FileText, TrendingUp, TrendingDown, BookOpen, UserCircle, Stethoscope, Smartphone,
   ClipboardList, Pill, CalendarDays, AlertTriangle, ChevronDown, ChevronRight, UserPlus,
-  Award, FileSignature, HeartHandshake, FileWarning, Target, Coins,
+  Video, Award, FileSignature, HeartHandshake, FileWarning, Target, Coins,
 } from 'lucide-react';
 import ApoloBrand from '@/components/ApoloBrand';
 import { Button } from '@/components/ui/button';
@@ -41,6 +41,7 @@ import AdminKpis from '@/components/admin/AdminKpis';
 import StaffProfile from '@/components/StaffProfile';
 import AdminRnpServicios from '@/components/admin/AdminRnpServicios';
 import AdminMonedas from '@/components/admin/AdminMonedas';
+import AdminTelesalud from '@/components/admin/AdminTelesalud';
 import { countRnpPending, getRnpBalance } from '@/lib/db';
 import { isRnpBalanceLow, RNP_LOW_BALANCE_DEFAULT } from '@/lib/rnpServices';
 import { formatMXN } from '@/lib/currency';
@@ -74,6 +75,7 @@ const AdminDashboard = () => {
   const getCurrentTab = () => {
     const path = location.pathname;
     if (path === '/admin') return 'overview';
+    if (path.includes('/telesalud')) return 'telesalud';
     if (path.includes('/users')) return 'users';
     if (path.includes('/customers')) return 'customers';
     if (path.includes('/sales')) return 'sales';
@@ -158,6 +160,10 @@ const AdminDashboard = () => {
       <button onClick={() => navigateTo('/admin/sales', 'sales')} className={navButtonClass(isActive('sales'))}>
         <ShoppingCart className="w-5 h-5" />
         <span className="font-medium">Ventas</span>
+      </button>
+      <button onClick={() => navigateTo('/admin/telesalud', 'telesalud')} className={navButtonClass(isActive('telesalud'))}>
+        <Video className="w-5 h-5" />
+        <span className="font-medium">Telesalud</span>
       </button>
       <button onClick={() => navigateTo('/admin/orders', 'orders')} className={navButtonClass(isActive('orders'))}>
         <Package className="w-5 h-5" />
@@ -449,6 +455,7 @@ const AdminDashboard = () => {
                 <Route path="/arco" element={<AdminArco />} />
                 <Route path="/preorders" element={<AdminPreorders />} />
                 <Route path="/appointments" element={<AdminAppointments />} />
+                <Route path="/telesalud" element={<AdminTelesalud />} />
                 <Route path="/orders" element={<AdminOrders />} />
                 <Route path="/membership-register" element={<MembershipRegistration />} />
                 <Route path="/memberships" element={<AdminMemberships />} />

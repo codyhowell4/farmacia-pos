@@ -9,11 +9,11 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { getDoctorProfile, upsertDoctorProfile, getMyEfirma, saveMyEfirma, deleteMyEfirma } from '@/lib/db';
+import { getDoctorProfile, upsertDoctorProfile } from '@/lib/db';
 import { supabase } from '@/lib/supabase';
 import { MX_TIMEZONES, DEFAULT_TZ } from '@/lib/timezone';
 import {
-  hasStoredEfirma, validateEfirma, readFileAsBase64,
+  hasStoredEfirma, getEfirmaDispositivo, guardarEfirma, eliminarEfirma, validateEfirma, readFileAsBase64,
   setEfirmaSessionPassword, getEfirmaSessionPassword, clearEfirmaSessionPassword,
 } from '@/lib/efirma';
 import DoctorAvailabilityEditor from '@/components/DoctorAvailabilityEditor';
@@ -80,8 +80,7 @@ const DoctorProfile = () => {
     }
   };
 
-  // e.firma: validate the .cer/.key + password against the SAT key before
-  // storing anything; the password itself is only kept in this browser session.
+  // e.firma: validated and used on this device; only the certificate is sent.
   const handleSaveEfirma = async () => {
     if (!cerFile || !keyFile || !efirmaPw || !user?.id) {
       toast.error('Selecciona los archivos .cer y .key e ingresa la contraseña');
@@ -94,7 +93,7 @@ const DoctorProfile = () => {
         readFileAsBase64(keyFile),
       ]);
       const certSerial = await validateEfirma({ cer_base64, key_base64, password: efirmaPw });
-      await saveMyEfirma({ cer_base64, key_base64, cert_serial: certSerial || null });
+      await guardarEfirma(user.id, { cer_base64, key_base64, cert_serial: certSerial || null });
       setEfirmaSessionPassword(user.id, efirmaPw);
       setEfirmaUnlocked(true);
       setShowEfirmaForm(false);
@@ -135,7 +134,7 @@ const DoctorProfile = () => {
     if (!confirm('¿Eliminar tu e.firma? Las recetas nuevas ya no se firmarán automáticamente.')) return;
     setSavingEfirma(true);
     try {
-      await deleteMyEfirma();
+      await eliminarEfirma(user.id);
       clearEfirmaSessionPassword(user.id);
       setEfirmaUnlocked(false);
       toast.success('e.firma eliminada');
@@ -213,7 +212,7 @@ const DoctorProfile = () => {
       console.log('[DoctorProfile] loading for user.id:', user.id);
       const [data, efirmaRow] = await Promise.all([
         getDoctorProfile(user.id),
-        getMyEfirma().catch(() => null),
+        getEfirmaDispositivo(user.id).catch(() => null),
       ]);
       setProfile(data);
       setEfirma(efirmaRow);
@@ -449,10 +448,18 @@ const DoctorProfile = () => {
               Firma electrónica (e.firma / FIEL)
             </h4>
             <p className="text-xs text-slate-500 mb-4">
-              Sube tus archivos .cer y .key del SAT una sola vez y tus recetas se firmarán
-              electrónicamente al crearlas. Los archivos se guardan cifrados en tu perfil y
-              tu contraseña <strong>nunca se almacena</strong> — solo vive en esta sesión del navegador.
+              Elige tus archivos .cer y .key del SAT una sola vez en este dispositivo y tus recetas se
+              firmarán electrónicamente al crearlas. Tu llave privada y tu contraseña <strong>nunca salen de
+              este dispositivo</strong>: al servidor solo se envía tu certificado público y la firma. Si usas
+              otra computadora, repite este paso ahí.
             </p>
+
+            {efirma && !hasStoredEfirma(efirma) && (
+              <p className="mb-4 rounded-lg bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900">
+                Tu certificado ya está registrado, pero tu llave no está en este dispositivo. Elige tus archivos
+                para poder firmar aquí.
+              </p>
+            )}
 
             {hasStoredEfirma(efirma) && !showEfirmaForm ? (
               <div className="space-y-3">

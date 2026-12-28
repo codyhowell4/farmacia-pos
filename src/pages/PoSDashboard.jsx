@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Helmet } from 'react-helmet';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ShoppingCart, Plus, Minus, Trash2, LogOut, Search, DollarSign, Barcode, Ticket, CreditCard, Stethoscope, XCircle, AlertTriangle, Clock, RotateCcw, Building2, TrendingDown, Trash2 as TrashIcon, Award, UserPlus, UserCircle, Receipt, Coins, ChevronDown, LayoutDashboard } from 'lucide-react';
+import { Truck, ShoppingCart, Plus, Minus, Trash2, LogOut, Search, DollarSign, Barcode, Ticket, CreditCard, Stethoscope, XCircle, AlertTriangle, Clock, RotateCcw, Building2, TrendingDown, Trash2 as TrashIcon, Award, UserPlus, UserCircle, Receipt, Coins, ChevronDown, LayoutDashboard } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -2840,6 +2840,9 @@ const PoSDashboard = () => {
               </form>
               <div className="flex items-center gap-1.5 shrink-0">
                 <OnlineOrdersButton activeShift={activeShift} user={user} />
+                <Button onClick={() => window.open('/empaque', '_blank')} variant="outline" size="sm" className="hidden sm:inline-flex text-apolo-navy border-apolo-navy/30 hover:bg-apolo-navy/5" title="Envíos de telesalud">
+                  <Truck className="w-4 h-4 xl:mr-2" /><span className="hidden xl:inline">Envíos</span>
+                </Button>
                 <Button onClick={() => setServiciosOpen(true)} size="sm" className="hidden sm:inline-flex bg-apolo-navy hover:bg-apolo-navy-dark text-white" title="Servicios">
                   <Receipt className="w-4 h-4 xl:mr-2" /><span className="hidden xl:inline">Servicios</span>
                 </Button>

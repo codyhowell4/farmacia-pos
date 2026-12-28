@@ -28,6 +28,10 @@
 /registro/*
   Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; frame-ancestors 'self'
 
+# Consulta por video: pago con Stripe, sala de Daily, píxel de Meta y Google Analytics
+/consulta
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://js.stripe.com https://*.js.stripe.com https://www.googletagmanager.com https://connect.facebook.net https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://*.stripe.com https://www.facebook.com https://*.google-analytics.com https://*.googletagmanager.com; media-src https://*.supabase.co; connect-src 'self' https://*.supabase.co https://api.stripe.com https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://www.facebook.com https://connect.facebook.net https://cloudflareinsights.com; frame-src https://*.daily.co https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com; frame-ancestors 'self'
+
 # Kiosco de consentimiento (tablet en sucursal)
 /consentimiento/*
   Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; frame-ancestors 'self'

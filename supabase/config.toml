@@ -102,3 +102,9 @@ verify_jwt = true
 
 [functions.empresa-lead]
 verify_jwt = false
+
+# Telesalud: patients enter with a signed private link and have no session.
+# The function authorizes every action itself (link HMAC, doctor/admin/staff
+# JWT, or the Vault cron token).
+[functions.telesalud]
+verify_jwt = false

@@ -88,7 +88,10 @@ const mergeVitals = (stored) => {
  * medications also opens the preview automatically. A signed receta is final
  * (sign-once / void-only).
  */
-const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConsents }) => {
+// `docked`: used beside the telesalud video call — the panel sits at the side,
+// doesn't block the page behind it and only closes with its own buttons.
+const VIGENCIAS = [['30', '30 días'], ['60', '60 días'], ['90', '90 días'], ['180', '6 meses']];
+const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConsents, docked = false, ubicacionPaciente = '' }) => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [saving, setSaving] = useState(false);
@@ -109,6 +112,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
   const [showRx, setShowRx] = useState(false);
   const [medications, setMedications] = useState([emptyMed()]);
   const [rxIndicaciones, setRxIndicaciones] = useState('');
+  const [vigenciaDias, setVigenciaDias] = useState('30');
   const [inventory, setInventory] = useState([]);
   const [medSearchOpen, setMedSearchOpen] = useState({});
   // NOM-027 teleconsulta record-keeping (video citas only)
@@ -140,6 +144,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
   const alreadyCompleted = appointment?.status === 'completed';
   const inConsulta = appointment?.status === 'in_consulta';
   const isVideoVisit = appointment?.type === 'video';
+  const isTelesalud = appointment?.service === 'telesalud';
 
   // Hours left before the borrador auto-finalizes (24 h from first save)
   const draftHoursLeft = draft?.created_at
@@ -164,7 +169,8 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
     setShowRx(false);
     setMedications([emptyMed()]);
     setRxIndicaciones('');
-    setTeleLocation('');
+    setTeleLocation(ubicacionPaciente || '');
+    setVigenciaDias('30');
     setTeleIdentity(false);
     setNeedsHistoria(false);
     setHistoriaOpen(false);
@@ -456,8 +462,18 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
         })
       : validMeds;
     const first = medsToSave[0];
+    // Telesalud recetas state until when they can be filled (orders and
+    // renewals stop on that date).
+    let vigencia = {};
+    if (isTelesalud) {
+      const hasta = new Date();
+      hasta.setDate(hasta.getDate() + Number(vigenciaDias));
+      const texto = `Vigencia de la receta: hasta el ${hasta.toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })}.`;
+      vigencia = { expires_at: localDateString(hasta), indicaciones: [rxIndicaciones.trim(), texto].filter(Boolean).join('\n') };
+    }
     const createdRx = await createDoctorPrescription({
       customer_id: appointment.customer_id,
+      appointment_id: appointment.id,
       patient_name: patientName,
       patient_curp: appointment?.customers?.curp || null,
       doctor_name: doctorName,
@@ -491,6 +507,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
       alergias: vitals.alergias.trim() || null,
       indicaciones: rxIndicaciones.trim() || null,
       next_appointment: null,
+      ...vigencia,
     });
     // NOM-024 audit: prescribing despite a recorded allergy is always logged
     if (allergyOverride && allergyConflicts.length > 0) {
@@ -681,8 +698,15 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
 
   return (
     <>
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+    <Dialog open={open} onOpenChange={onOpenChange} modal={!docked}>
+      <DialogContent
+        className={docked ? 'max-w-xl overflow-y-auto shadow-2xl' : 'max-w-2xl max-h-[90vh] overflow-y-auto'}
+        {...(docked ? {
+          style: { left: 'auto', right: 12, top: 76, transform: 'none', maxHeight: 'calc(100vh - 88px)', width: 'min(36rem, calc(100vw - 24px))' },
+          onInteractOutside: (e) => e.preventDefault(),
+          onEscapeKeyDown: (e) => e.preventDefault(),
+        } : {})}
+      >
         <DialogHeader>
           <DialogTitle>
             {alreadyCompleted ? 'Nota de evolución' : inConsulta ? 'Consulta en curso' : 'Completar consulta'} — {patientName}
@@ -1010,6 +1034,18 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
                     rows={2}
                     className="text-sm"
                   />
+                  {isTelesalud && (
+                    <label className="flex items-center gap-2 text-sm text-slate-700">
+                      Vigencia de la receta
+                      <select
+                        value={vigenciaDias}
+                        onChange={(e) => setVigenciaDias(e.target.value)}
+                        className="h-9 rounded-md border border-slate-300 bg-white px-2 text-sm"
+                      >
+                        {VIGENCIAS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+                      </select>
+                    </label>
+                  )}
                   {!alreadyCompleted && (
                     <div className="pt-1 border-t border-slate-100">
                       <Button

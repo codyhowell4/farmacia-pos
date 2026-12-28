@@ -28,6 +28,8 @@ const SUPABASE_URL = 'https://ieinjhonepkudxxpmuly.supabase.co';
 // Public anon key (same one shipped in public/customer-app/js/supabase.js).
 const SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImllaW5qaG9uZXBrdWR4eHBtdWx5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ3NDc2MzgsImV4cCI6MjA5MDMyMzYzOH0.Zc79127QCi3VcrK_WYWv_-cQdBtpweYqTt3zziMJBno';
+// Stripe publishable key (public by design; same one the customer app uses).
+const STRIPE_PK = (fs.readFileSync(path.join(ROOT, 'public/customer-app/js/supabase.js'), 'utf8').match(/pk_live_\w+/) || [''])[0];
 const ORG_ID = '718f51b5-dc67-4f70-8aa9-1a315cd1deeb';
 
 const PAGES = [
@@ -43,7 +45,14 @@ const PAGES = [
     description: 'Consulta médica general, videoconsulta, toma de presión y glucosa, estudios de laboratorio, medicamentos genéricos, recargas y pago de servicios en Naucalpan.',
   },
   {
+    // Telesalud booking page (ads land here): no phone buttons, no prices.
     slug: 'consulta', path: '/consulta', priority: '0.9',
+    title: 'Consulta médica gratis por video | Farmacia Apolo',
+    description: 'Habla hoy con un médico por videollamada. Tu primera consulta es gratis: elige verlo ahora o agenda tu cita. Receta electrónica y entregas en CDMX.',
+    styles: ['telesalud.css'], scripts: ['telesalud.js', 'consulta.js'], tele: true,
+  },
+  {
+    slug: 'consulta-en-sucursal', path: '/consulta-en-sucursal', priority: '0.8',
     title: 'Consulta médica $100 en Naucalpan | Farmacia Apolo',
     description: 'Consulta médica general de $100 con médico en sucursal en San Antonio Zomeyucan, Naucalpan. Revisa el tiempo de espera en vivo y sal con tu receta digital con QR.',
   },
@@ -262,7 +271,7 @@ const mobileHeader = (page, h) => {
   return h.trimEnd() + '\n' + drawer;
 };
 
-const bottomBar = (page) => page.slug === 'tienda' ? '' : `<div class="m-bottom-bar m-only" data-section="barra_inferior"><a class="primary" href="${APP}">Agendar consulta</a><a class="secondary" href="tel:+5214425488893" data-track-label="Llamar">${PHONE_ICON}Llamar</a></div>
+const bottomBar = (page) => page.slug === 'tienda' || page.tele ? '' : `<div class="m-bottom-bar m-only" data-section="barra_inferior"><a class="primary" href="${APP}">Agendar consulta</a><a class="secondary" href="tel:+5214425488893" data-track-label="Llamar">${PHONE_ICON}Llamar</a></div>
 `;
 
 let MOBILE_CSS = '';
@@ -310,6 +319,10 @@ function build() {
       ? `<script>window.APOLO_SITE=${JSON.stringify({ supabaseUrl: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY, orgId: ORG_ID, appUrl: APP })};</script>\n<script src="/vendor/supabase-js.min.js" defer></script>\n`
       : '';
     const scripts = (page.scripts || []).map((s) => `<script src="/sitio/${s}?v=${assetVersion[s]}" defer></script>`).join('\n');
+    const styles = (page.styles || []).map((s) => `<link rel="stylesheet" href="/sitio/${s}?v=${assetVersion[s]}">`).join('\n');
+    const teleConfig = page.tele
+      ? `<script>window.APOLO_TELE=${JSON.stringify({ url: SUPABASE_URL, anon: SUPABASE_ANON_KEY, pk: STRIPE_PK, appUrl: APP })};</script>\n`
+      : '';
     const formConfig = (page.scripts || []).includes('site.js')
       ? `<script>window.APOLO_SITE=${JSON.stringify({ supabaseUrl: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY, orgId: ORG_ID })};</script>\n`
       : '';
@@ -353,7 +366,7 @@ ${ld.map(ldScript).join('\n')}
 <script src="/sitio/cookies.js?v=${assetVersion['cookies.js']}" defer></script>
 <script src="/sitio/analytics.js?v=${assetVersion['analytics.js']}" defer></script>
 <script src="/sitio/ui.js?v=${assetVersion['ui.js']}" defer></script>
-${config}${formConfig}${scripts}
+${styles}${config}${formConfig}${teleConfig}${scripts}
 </head>
 <body data-page="${page.slug}">
 <a class="skip" href="#contenido">Saltar al contenido</a>

@@ -116,7 +116,8 @@
 
   document.addEventListener('click', function (e) {
     var el = e.target && e.target.closest ? e.target.closest('a, button, [role="button"]') : null;
-    if (!el || el.hasAttribute('data-track-skip')) return;
+    // Also skips whole regions: in /consulta every label could reveal a health matter.
+    if (!el || el.closest('[data-track-skip]')) return;
     var label = labelOf(el);
     var loc = locationOf(el);
     var p = { button_label: label, button_location: loc };

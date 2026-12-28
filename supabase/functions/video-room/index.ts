@@ -224,6 +224,15 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'Cita no encontrada' }, 404);
     }
 
+    // Doctors only open their own appointments (or one nobody has taken yet).
+    if (callerProfile.role === 'doctor' && appointment.doctor_id && appointment.doctor_id !== userData.user.id) {
+      return jsonResponse({ error: 'Esta cita está asignada a otro médico' }, 403);
+    }
+    // Telesalud visits have their own room and dispatch (telesalud function).
+    if (appointment.service === 'telesalud') {
+      return jsonResponse({ error: 'Atiende esta consulta desde Telesalud' }, 400);
+    }
+
     if (['cancelled', 'completed'].includes(appointment.status)) {
       return jsonResponse({ error: 'La cita está cancelada o ya fue completada' }, 400);
     }

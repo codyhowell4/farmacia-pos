@@ -842,6 +842,8 @@ export const getActiveOnlineOrders = async () => {
     .select('id, timestamp, patient_name, total, status, payment_method, sale_items(id, name, quantity, price)')
     .is('shift_id', null)
     .eq('voided', false)
+    // Telesalud orders are already paid and are packed in /empaque, not here.
+    .or('salesperson.is.null,salesperson.neq.Telesalud')
     .in('status', ['pending', 'processing', 'ready'])
     .order('timestamp', { ascending: true })
     .limit(100);
@@ -2552,8 +2554,8 @@ export const signPrescription = async (id, { signed_payload, signature, signer_c
 };
 
 // ── DOCTOR E.FIRMA (FIEL) ───────────────────────────────────
-// The .cer/.key pair lives in doctor_efirma (RLS: each doctor sees only
-// their own row), kept apart from the broadly-readable doctor_profiles.
+// Only the public certificate is stored (RLS: each doctor sees only their own
+// row). The .key never leaves the doctor's device — see src/lib/efirma.js.
 
 export const getMyEfirma = async () => {
   const { data: { user } } = await supabase.auth.getUser();
@@ -2567,7 +2569,7 @@ export const getMyEfirma = async () => {
   return data;
 };
 
-export const saveMyEfirma = async ({ cer_base64, key_base64, cert_serial }) => {
+export const saveMyEfirma = async ({ cer_base64, cert_serial }) => {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('No autenticado');
   const { data, error } = await supabase
@@ -2575,7 +2577,6 @@ export const saveMyEfirma = async ({ cer_base64, key_base64, cert_serial }) => {
     .upsert({
       profile_id: user.id,
       cer_base64,
-      key_base64,
       cert_serial,
       updated_at: new Date().toISOString(),
     }, { onConflict: 'profile_id' })

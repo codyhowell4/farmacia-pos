@@ -1,0 +1,146 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Copy, Download, Search, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import Hilos from '@/components/telesalud/Hilos';
+import { supabase } from '@/lib/supabase';
+import { tele, pesos, fechaHora } from '@/lib/telesalud';
+import { parseDateLocal } from '@/lib/timezone';
+
+const Caja = ({ titulo, extra, children }) => <section className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5"><div className="flex flex-wrap items-center gap-2 mb-3"><h2 className="font-bold text-slate-900 flex-1">{titulo}</h2>{extra}</div>{children}</section>;
+const Vacio = ({ children }) => <p className="text-sm text-slate-500">{children}</p>;
+const Sel = ({ etiqueta, children, ...p }) => <label className="block text-sm text-slate-700">{etiqueta}<select className="mt-1 block w-full h-10 rounded-md border border-slate-300 bg-white px-2 text-sm" {...p}>{children}</select></label>;
+const Txt = ({ etiqueta, ...p }) => <label className="block text-sm text-slate-700">{etiqueta}<Input className="mt-1" {...p} /></label>;
+const useDatos = (accion, cuerpo) => {
+  const [d, setD] = useState(null); const llave = JSON.stringify(cuerpo || {});
+  const cargar = useCallback(() => tele(accion, JSON.parse(llave)).then(setD).catch((e) => toast.error(e.message)), [accion, llave]);
+  useEffect(() => { cargar(); }, [cargar]);
+  return [d, cargar];
+};
+const hacer = async (accion, c, ok, luego) => { try { const r = await tele(accion, c); if (ok) toast.success(ok); await luego?.(); return r; } catch (e) { toast.error(e.message); return null; } };
+const copiar = (t) => navigator.clipboard.writeText(t).then(() => toast.success('Copiado'), () => toast.error('No se pudo copiar'));
+
+const ESTADO = { lista: 'Registro completo', espera: 'En espera', sin_medico: 'Nadie aceptó', agendada: 'Agendada', aceptada: 'En consulta', completada: 'Terminada', cancelada: 'Cancelada' };
+const Consultas = () => {
+  const [d, cargar] = useDatos('ad_consultas'); const [m] = useDatos('ad_medicos');
+  useEffect(() => { const t = setInterval(cargar, 20000); return () => clearInterval(t); }, [cargar]);
+  if (!d) return <Vacio>Cargando…</Vacio>;
+  const activos = [...(m?.medicos || []).filter((x) => x.estado === 'aprobado'), ...(m?.otros || []).filter((x) => x.activo)];
+  return <div className="space-y-4">
+    <Caja titulo="Consultas">{!d.consultas.length ? <Vacio>Todavía no hay consultas.</Vacio> : <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="text-left text-slate-500"><tr>{['Paciente', 'Motivo', 'Estado', 'Médico', 'Fecha'].map((h) => <th key={h} className="py-2 pr-4 font-medium">{h}</th>)}</tr></thead>
+      <tbody className="divide-y divide-slate-100">{d.consultas.map((c) => <tr key={c.id}><td className="py-2 pr-4"><Link className="font-medium text-[#1E2A8A] hover:underline" to={`/admin/customers/${c.customer_id}`}>{c.paciente}</Link><span className="block text-xs text-slate-500">{c.telefono}</span></td><td className="pr-4">{c.oferta}</td><td className="pr-4 whitespace-nowrap">{ESTADO[c.estado] || c.estado}</td>
+        <td className="pr-4">{c.estado === 'aceptada' ? c.medico : <select aria-label={`Médico de ${c.paciente}`} className="h-9 rounded-md border border-slate-300 bg-white px-2 max-w-[180px]" value={c.doctor_id || ''} onChange={(e) => e.target.value && window.confirm('¿Asignar este paciente a otro médico? El médico anterior dejará de ver su expediente.') && hacer('ad_asignar', { paciente: c.customer_id, medico: e.target.value }, 'Paciente asignado', cargar)}><option value="">Sin asignar</option>{c.doctor_id && !activos.some((x) => x.id === c.doctor_id) && <option value={c.doctor_id}>{c.medico}</option>}{activos.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}</select>}</td><td className="whitespace-nowrap">{fechaHora(c.programada || c.created_at)}</td></tr>)}</tbody></table></div>}</Caja>
+    <Caja titulo="Contactos de la página">{!d.contactos.length ? <Vacio>Aquí verás a quienes dejen sus datos.</Vacio> : <div className="overflow-x-auto"><table className="w-full text-sm"><tbody className="divide-y divide-slate-100">{d.contactos.map((x) => <tr key={x.id}><td className="py-2 pr-4 font-medium">{x.nombre}</td><td className="pr-4">{x.telefono}</td><td className="pr-4">{x.email}</td><td className="pr-4">{x.oferta}</td><td className="pr-4">{x.inicio_consulta ? 'Inició consulta' : 'Solo dejó datos'}</td><td className="whitespace-nowrap">{fechaHora(x.created_at)}</td></tr>)}</tbody></table></div>}</Caja>
+    {d.facturas.length > 0 && <Caja titulo="Facturas solicitadas"><ul className="divide-y divide-slate-100 text-sm">{d.facturas.map((x) => <Factura key={x.id} x={x} cargar={cargar} />)}</ul></Caja>}
+  </div>;
+};
+const Factura = ({ x, cargar }) => { const [folio, setFolio] = useState(''); return <li className="py-3 flex flex-wrap items-center gap-3"><span className="flex-1 min-w-[240px]"><b>T-{x.tele_orders?.folio}</b> · {pesos(x.tele_orders?.total)} · {x.razon_social} · {x.rfc}<span className="block text-slate-600">Régimen {x.regimen} · C.P. {x.cp_fiscal} · Uso {x.uso_cfdi} · {x.email}</span></span>{x.estado === 'emitida' ? <span className="text-emerald-700">Emitida {x.folio_fiscal}</span> : <><Input aria-label="Folio fiscal" placeholder="Folio fiscal" className="w-48" value={folio} onChange={(e) => setFolio(e.target.value)} /><Button onClick={() => hacer('ad_factura', { id: x.id, folio_fiscal: folio }, 'Factura marcada', cargar)}>Marcar emitida</Button></>}</li>; };
+
+const Medicos = () => {
+  const [d, cargar] = useDatos('ad_medicos'); const [f, setF] = useState({ nombre: '', email: '' }); const [url, setUrl] = useState('');
+  const invitar = async (enviar) => { const r = await hacer('ad_invitar', { ...f, enviar }, null, cargar); if (r) { setUrl(r.url); toast.success(r.enviado ? 'Invitación enviada por correo' : 'Enlace creado'); } };
+  if (!d) return <Vacio>Cargando…</Vacio>;
+  return <div className="space-y-4">
+    <Caja titulo="Invitar a un médico"><div className="grid sm:grid-cols-2 gap-3"><Txt etiqueta="Nombre" value={f.nombre} onChange={(e) => setF({ ...f, nombre: e.target.value })} /><Txt etiqueta="Correo" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
+      <div className="flex flex-wrap gap-2 mt-3"><Button onClick={() => invitar(false)}>Crear enlace</Button><Button variant="outline" disabled={!f.email} onClick={() => invitar(true)}>Crear y enviar por correo</Button></div>
+      {url && <div className="mt-3 flex gap-2"><Input readOnly aria-label="Enlace de invitación" value={url} onFocus={(e) => e.target.select()} /><Button variant="outline" onClick={() => copiar(url)}><Copy className="w-4 h-4 mr-2" />Copiar</Button></div>}
+      {url && <p className="text-sm text-slate-600 mt-2">Cada enlace sirve una vez y vence en 7 días. Cópialo ahora: por seguridad no se vuelve a mostrar.</p>}
+      {d.invitaciones.length > 0 && <ul className="mt-4 divide-y divide-slate-100 text-sm">{d.invitaciones.map((i) => <li key={i.id} className="py-2 flex items-center gap-3"><span className="flex-1">{i.nombre || i.email || 'Sin nombre'} · vence {fechaHora(i.expires_at)}</span><Button variant="ghost" size="sm" onClick={() => hacer('ad_revocar_invitacion', { id: i.id }, 'Invitación cancelada', cargar)}>Cancelar</Button></li>)}</ul>}</Caja>
+    {d.medicos.map((m) => <Medico key={m.id} m={m} cargar={cargar} />)}
+    {d.otros.length > 0 && <Caja titulo="Médicos de la sucursal"><Vacio>Agrégalos si también atenderán por video.</Vacio><ul className="divide-y divide-slate-100 text-sm mt-2">{d.otros.map((o) => <li key={o.id} className="py-2 flex items-center gap-3"><span className="flex-1">{o.nombre}</span><Button variant="outline" size="sm" onClick={() => window.confirm(`¿Aprobar a ${o.nombre} para telesalud?`) && hacer('ad_medico', { id: o.id, estado: 'aprobado' }, 'Médico agregado', cargar)}>Agregar a telesalud</Button></li>)}</ul></Caja>}
+  </div>;
+};
+const Medico = ({ m, cargar }) => {
+  const [p, setP] = useState({ pago_consulta: m.pago_consulta ?? '', comision_pct: m.comision_pct ?? '' });
+  return <Caja titulo={m.nombre} extra={<span className={`text-sm font-semibold ${m.estado === 'aprobado' ? 'text-emerald-700' : 'text-amber-700'}`}>{{ pendiente: 'Por aprobar', aprobado: m.en_linea ? 'En línea' : 'Aprobado', suspendido: 'Suspendido', rechazado: 'Rechazado' }[m.estado]}</span>}>
+    <p className="text-sm text-slate-700">Cédula <b>{m.cedula || 'sin capturar'}</b>{m.especialidad ? ` · ${m.especialidad}` : ''}{m.escuela ? ` · ${m.escuela}` : ''} · <a className="text-[#1E2A8A] underline" href="https://www.cedulaprofesional.sep.gob.mx/" target="_blank" rel="noreferrer">Verificar en la SEP</a></p>
+    <p className="text-sm text-slate-700">{m.email} · {m.telefono} · e.firma {m.efirma ? 'configurada' : 'pendiente'}</p>
+    <p className="text-sm text-slate-700">{m.clabe ? `CLABE ${m.clabe} · ${m.banco || ''} · ${m.titular || ''}` : 'Sin CLABE registrada'}</p>
+    <div className="flex flex-wrap items-end gap-3 mt-3"><div className="w-36"><Txt etiqueta="Pago por consulta" inputMode="decimal" placeholder="General" value={p.pago_consulta} onChange={(e) => setP({ ...p, pago_consulta: e.target.value })} /></div><div className="w-36"><Txt etiqueta="Comisión %" inputMode="decimal" placeholder="General" value={p.comision_pct} onChange={(e) => setP({ ...p, comision_pct: e.target.value })} /></div><Button variant="outline" onClick={() => hacer('ad_medico', { id: m.id, ...p }, 'Pago actualizado', cargar)}>Guardar</Button>
+      {m.estado !== 'aprobado' ? <Button onClick={() => window.confirm(`¿Verificaste la cédula de ${m.nombre} y apruebas que atienda pacientes?`) && hacer('ad_medico', { id: m.id, estado: 'aprobado' }, 'Médico aprobado', cargar)}>Aprobar</Button> : <Button variant="outline" onClick={() => window.confirm('¿Suspender a este médico?') && hacer('ad_medico', { id: m.id, estado: 'suspendido' }, 'Médico suspendido', cargar)}>Suspender</Button>}
+      {m.estado === 'pendiente' && <Button variant="ghost" onClick={() => window.confirm('¿Rechazar este registro?') && hacer('ad_medico', { id: m.id, estado: 'rechazado' }, 'Registro rechazado', cargar)}>Rechazar</Button>}</div></Caja>;
+};
+
+const Paquetes = () => {
+  const [d, cargar] = useDatos('ad_paquetes');
+  if (!d) return <Vacio>Cargando…</Vacio>;
+  return <div className="space-y-6"><p className="text-sm text-slate-700">Los pacientes solo ven un paquete cuando el médico lo recomienda. Los borradores no se pueden recomendar hasta que los actives.</p>
+    {d.ofertas.filter((o) => d.paquetes.some((p) => p.oferta === o.slug)).map((o) => <div key={o.slug} className="space-y-3"><h2 className="text-lg font-bold">{o.nombre}{o.genera_comision ? '' : ' (sin comisión)'}</h2>{d.paquetes.filter((p) => p.oferta === o.slug).map((p) => <Paquete key={p.id + p.updated_at} p={p} cargar={cargar} />)}</div>)}</div>;
+};
+const Paquete = ({ p, cargar }) => {
+  const [editar, setEditar] = useState(false); const [reg, setReg] = useState('');
+  const [f, setF] = useState({ nombre: p.nombre, descripcion: p.descripcion || '', precio: String(p.precio), incluye: (p.incluye || []).join('\n'), insumos: p.insumos || '', cadena_frio: p.cadena_frio, items: p.items });
+  const [q, setQ] = useState(''); const [res, setRes] = useState([]);
+  const buscar = async () => { const r = await hacer('ad_buscar', { q }); if (r) setRes(r.items); };
+  const item = (i, x) => setF({ ...f, items: f.items.map((y, j) => (j === i ? { ...y, ...x } : y)) });
+  const costo = p.items.reduce((t, i) => t + i.precio * i.cantidad, 0);
+  return <Caja titulo={`Paquete ${p.nivel}: ${p.nombre} · ${pesos(p.precio)} al mes`} extra={<span className={`text-sm font-semibold ${p.estado === 'activo' ? 'text-emerald-700' : 'text-slate-500'}`}>{p.estado === 'activo' ? 'Activo' : 'Borrador'}</span>}>
+    <p className="text-sm text-slate-600">{p.descripcion}</p>
+    <ul className="text-sm mt-2 space-y-1">{p.items.map((i) => <li key={i.inventory_id}>{i.cantidad} × {i.nombre}{i.es_receta ? ' (con receta)' : ''} <span className={i.existencia < i.cantidad ? 'text-red-700 font-medium' : 'text-slate-500'}>· existencia {i.existencia}</span></li>)}</ul>
+    {p.items.length > 0 && <p className="text-sm text-slate-600 mt-1">Precio de venta de los productos por separado: {pesos(costo)}</p>}
+    {p.problema && <p className="text-sm text-amber-800 font-medium mt-2">{p.problema}</p>}
+    {p.bloqueo && <div className="mt-3 flex flex-wrap items-end gap-2"><div className="w-64"><Txt etiqueta="Registro sanitario COFEPRIS del producto" value={reg} onChange={(e) => setReg(e.target.value)} /></div><Button variant="outline" disabled={!reg.trim()} onClick={() => hacer('ad_paquete', { id: p.id, quitar_bloqueo: true, registro_sanitario: reg }, 'Registro guardado', cargar)}>Guardar registro</Button></div>}
+    <div className="flex flex-wrap gap-2 mt-3"><Button variant="outline" onClick={() => setEditar(!editar)}>{editar ? 'Cerrar edición' : 'Editar'}</Button>{p.estado === 'activo' ? <Button variant="outline" onClick={() => hacer('ad_paquete', { id: p.id, estado: 'borrador' }, 'Paquete oculto', cargar)}>Ocultar</Button> : <Button disabled={!!p.bloqueo} onClick={() => hacer('ad_paquete', { id: p.id, estado: 'activo' }, 'Paquete activo', cargar)}>Aprobar y activar</Button>}</div>
+    {editar && <div className="mt-4 space-y-3 border-t border-slate-200 pt-4"><div className="grid sm:grid-cols-2 gap-3"><Txt etiqueta="Nombre" value={f.nombre} onChange={(e) => setF({ ...f, nombre: e.target.value })} /><Txt etiqueta="Precio mensual (MXN)" inputMode="decimal" value={f.precio} onChange={(e) => setF({ ...f, precio: e.target.value })} /></div><Txt etiqueta="Descripción" value={f.descripcion} onChange={(e) => setF({ ...f, descripcion: e.target.value })} />
+      <label className="block text-sm">Qué incluye (una línea por punto)<Textarea rows={4} value={f.incluye} onChange={(e) => setF({ ...f, incluye: e.target.value })} /></label><Txt etiqueta="Insumos para empacar (jeringas, gel, etc.)" value={f.insumos} onChange={(e) => setF({ ...f, insumos: e.target.value })} />
+      <label className="flex items-center gap-3 text-sm"><Switch checked={f.cadena_frio} onCheckedChange={(v) => setF({ ...f, cadena_frio: v })} /> Se envía refrigerado</label>
+      <div className="space-y-2">{f.items.map((i, n) => <div key={i.inventory_id} className="flex flex-wrap items-center gap-2 text-sm rounded-lg bg-slate-50 p-2"><span className="flex-1 min-w-[180px]">{i.nombre}</span><Input aria-label="Cantidad" className="w-16" inputMode="numeric" value={i.cantidad} onChange={(e) => item(n, { cantidad: e.target.value })} /><label className="flex items-center gap-2"><input type="checkbox" checked={i.es_receta} onChange={(e) => item(n, { es_receta: e.target.checked })} /> Con receta</label>{i.es_receta && <Input aria-label="Principio activo" placeholder="Principio activo" className="w-40" value={i.principio || ''} onChange={(e) => item(n, { principio: e.target.value })} />}<Button variant="ghost" size="icon" aria-label="Quitar" onClick={() => setF({ ...f, items: f.items.filter((_, j) => j !== n) })}><Trash2 className="w-4 h-4" /></Button></div>)}</div>
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); buscar(); }}><Input aria-label="Buscar producto" placeholder="Buscar en inventario" value={q} onChange={(e) => setQ(e.target.value)} /><Button type="submit" variant="outline"><Search className="w-4 h-4" /></Button></form>
+      {res.map((r) => <button key={r.id} type="button" className="block w-full text-left text-sm p-2 rounded hover:bg-slate-50" onClick={() => { if (!f.items.some((i) => i.inventory_id === r.id)) setF({ ...f, items: [...f.items, { inventory_id: r.id, nombre: r.name, cantidad: 1, es_receta: !!r.requires_prescription, principio: '' }] }); setRes([]); setQ(''); }}>{r.name} · {pesos(r.price)} · existencia {r.quantity}</button>)}
+      <Button onClick={() => hacer('ad_paquete', { id: p.id, ...f, incluye: f.incluye.split('\n'), items: f.items.length ? f.items : undefined }, 'Paquete guardado', cargar)}>Guardar cambios</Button></div>}
+  </Caja>;
+};
+
+const Videos = () => {
+  const [d, cargar] = useDatos('ad_videos'); const [pk] = useDatos('ad_paquetes'); const base = { titulo: '', descripcion: '', oferta: '', paquete: '', enlace: '', avisar: true };
+  const [f, setF] = useState(base); const [arch, setArch] = useState(null); const [sube, setSube] = useState(false);
+  const guardar = async (e) => { e.preventDefault(); setSube(true);
+    try { let archivo; if (arch) { const s = await tele('ad_video_subida', { tipo: arch.type }); const { error } = await supabase.storage.from('telesalud-videos').uploadToSignedUrl(s.ruta, s.token, arch, { contentType: arch.type }); if (error) throw new Error('No se pudo subir el video. Revisa que no sea demasiado grande.'); archivo = s.ruta; }
+      const r = await tele('ad_video', { ...f, archivo }); toast.success(r.avisados ? `Video guardado. Avisamos a ${r.avisados} pacientes.` : 'Video guardado'); setF(base); setArch(null); e.target.reset(); cargar(); } catch (x) { toast.error(x.message); } finally { setSube(false); } };
+  return <div className="space-y-4"><Caja titulo="Agregar video para pacientes"><form onSubmit={guardar} className="space-y-3"><div className="grid sm:grid-cols-2 gap-3"><Txt etiqueta="Título" required value={f.titulo} onChange={(e) => setF({ ...f, titulo: e.target.value })} /><Txt etiqueta="Descripción" value={f.descripcion} onChange={(e) => setF({ ...f, descripcion: e.target.value })} />
+    <Sel etiqueta="Tratamiento" required value={f.oferta} onChange={(e) => setF({ ...f, oferta: e.target.value, paquete: '' })}><option value="">Elige uno</option>{(pk?.ofertas || []).map((o) => <option key={o.slug} value={o.slug}>{o.nombre}</option>)}</Sel><Sel etiqueta="Paquete" value={f.paquete} onChange={(e) => setF({ ...f, paquete: e.target.value })}><option value="">Todos</option>{(pk?.paquetes || []).filter((p) => p.oferta === f.oferta).map((p) => <option key={p.id} value={p.id}>{p.nivel}: {p.nombre}</option>)}</Sel>
+    <Txt etiqueta="Subir video (MP4, MOV o WebM)" type="file" accept="video/mp4,video/quicktime,video/webm" onChange={(e) => setArch(e.target.files[0] || null)} /><Txt etiqueta="O pegar un enlace" type="url" disabled={!!arch} placeholder="https://" value={f.enlace} onChange={(e) => setF({ ...f, enlace: e.target.value })} /></div>
+    <label className="flex items-center gap-3 text-sm"><Switch checked={f.avisar} onCheckedChange={(v) => setF({ ...f, avisar: v })} /> Avisar por correo a los pacientes de este tratamiento</label><Button disabled={sube || (!arch && !f.enlace)}>{sube ? 'Guardando…' : 'Guardar video'}</Button></form></Caja>
+    <Caja titulo="Videos publicados">{!d?.videos.length ? <Vacio>Todavía no hay videos.</Vacio> : <ul className="divide-y divide-slate-100 text-sm">{d.videos.map((v) => <li key={v.id} className="py-3 flex flex-wrap items-center gap-3"><span className="flex-1 min-w-[200px]"><b>{v.titulo}</b><span className="block text-slate-600">{v.oferta} · {v.paquete || 'Todos los paquetes'} · {v.archivo ? 'Archivo' : 'Enlace'}</span></span><Switch aria-label="Visible" checked={v.activo} onCheckedChange={(a) => hacer('ad_video', { id: v.id, activo: a }, 'Guardado', cargar)} /><Button variant="ghost" size="icon" aria-label="Borrar" onClick={() => window.confirm('¿Borrar este video?') && hacer('ad_video', { id: v.id, borrar: true }, 'Video borrado', cargar)}><Trash2 className="w-4 h-4" /></Button></li>)}</ul>}</Caja></div>;
+};
+
+const dia = (s) => parseDateLocal(s).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' });
+const Pagos = () => {
+  const [semana, setSemana] = useState(null); const [d, cargar] = useDatos('ad_pagos', semana ? { semana } : {}); const [ref, setRef] = useState({});
+  if (!d) return <Vacio>Cargando…</Vacio>;
+  const mover = (n) => { const x = parseDateLocal(d.semana); x.setDate(x.getDate() + n); setSemana(x.toLocaleDateString('en-CA')); };
+  const csv = () => { const q = (v) => { let s = String(v ?? ''); if (/^[=+\-@]/.test(s)) s = `'${s}`; return `"${s.replace(/"/g, '""')}"`; };
+    const filas = [['Médico', 'Titular', 'Banco', 'CLABE', 'Consultas', 'Pago consultas', 'Comisiones', 'Ajustes', 'Total', 'Pagado'], ...d.filas.map((f) => [f.nombre, f.titular, f.banco, `CLABE ${f.clabe || ''}`, f.consultas, f.monto_consultas, f.comisiones, f.ajustes, f.total, f.pagado ? 'Sí' : 'No'])];
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + filas.map((f) => f.map(q).join(',')).join('\r\n')], { type: 'text/csv' })); a.download = `pagos-medicos-${d.semana}.csv`; a.click(); };
+  return <Caja titulo={`Semana del ${dia(d.semana)} al ${dia(d.fin)}`} extra={<><Button variant="outline" onClick={() => mover(-7)}>Anterior</Button><Button variant="outline" onClick={() => mover(7)}>Siguiente</Button><Button variant="outline" onClick={csv}><Download className="w-4 h-4 mr-2" />CSV</Button></>}>
+    {!d.cerrada && <p className="text-sm text-amber-800 mb-3">Esta semana sigue abierta. Podrás marcar pagos cuando termine.</p>}
+    {!d.filas.length ? <Vacio>Todavía no hay médicos.</Vacio> : <ul className="divide-y divide-slate-100 text-sm">{d.filas.map((f) => <li key={f.id} className="py-3 flex flex-wrap items-center gap-3"><span className="flex-1 min-w-[240px]"><b>{f.nombre}</b><span className="block text-slate-600">{f.consultas} consultas {pesos(f.monto_consultas)} · comisiones {pesos(f.comisiones)}{f.ajustes ? ` · ajustes ${pesos(f.ajustes)}` : ''}</span><span className="block text-slate-600">{f.clabe ? <>CLABE {f.clabe} · {f.banco} · {f.titular} <button type="button" className="underline text-[#1E2A8A]" onClick={() => copiar(f.clabe)}>Copiar</button></> : 'Sin CLABE'}</span></span><b className="text-lg">{pesos(f.total)}</b>
+      {f.pagado ? <span className="text-emerald-700">Pagado {fechaHora(f.pagado.fecha)} {f.pagado.referencia}</span> : d.cerrada && f.total > 0 && <><Input aria-label="Referencia" placeholder="Referencia" className="w-40" value={ref[f.id] || ''} onChange={(e) => setRef({ ...ref, [f.id]: e.target.value })} /><Button onClick={() => window.confirm(`¿Ya hiciste la transferencia de ${pesos(f.total)} a ${f.nombre}?`) && hacer('ad_pagar', { semana: d.semana, medico: f.id, referencia: ref[f.id] }, 'Pago registrado', cargar)}>Marcar pagado</Button></>}</li>)}</ul>}</Caja>;
+};
+const Suscripciones = () => { const [d, cargar] = useDatos('ad_suscripciones'); if (!d) return <Vacio>Cargando…</Vacio>;
+  return <Caja titulo="Renovaciones mensuales">{!d.suscripciones.length ? <Vacio>Nadie ha activado la renovación mensual.</Vacio> : <ul className="divide-y divide-slate-100 text-sm">{d.suscripciones.map((s) => <li key={s.id} className="py-3 flex flex-wrap items-center gap-3"><span className="flex-1 min-w-[220px]"><b>{s.paciente}</b> · {s.paquete} · {pesos(s.precio)}<span className="block text-slate-600">{s.estado === 'activa' ? `Próximo cobro ${dia(s.proximo_cobro)}. Receta vigente hasta ${dia(s.vence)}.` : { cancelada: 'Cancelada', terminada: 'Terminada', pago_fallido: 'El último cobro no pasó' }[s.estado]}</span></span>{s.estado === 'activa' && <Button variant="outline" onClick={() => window.confirm('¿Cancelar esta renovación?') && hacer('ad_cancelar_suscripcion', { id: s.id }, 'Renovación cancelada', cargar)}>Cancelar</Button>}</li>)}</ul>}</Caja>; };
+
+const REVISION = [['aviso_privacidad', 'Aviso de privacidad versión 4 (datos de salud, telesalud y proveedores)'], ['consentimientos', 'Consentimiento de teleconsulta, transcripción y firma electrónica'], ['menores', 'Pacientes de 12 a 17 años con tutor presente'], ['antibioticos', 'Antibióticos con receta electrónica en pedidos en línea'], ['comisiones', 'Pago por consulta y comisión a médicos'], ['paquetes', 'Productos, textos y precios de los paquetes'], ['publicidad', 'Permiso o aviso de publicidad ante COFEPRIS para los anuncios'], ['peptidos', 'Registro sanitario y cadena de frío de los péptidos']];
+const Ajustes = () => {
+  const [d, cargar] = useDatos('ad_ajustes'); const [f, setF] = useState({});
+  if (!d) return <Vacio>Cargando…</Vacio>;
+  const s = d.ajustes; const v = (k) => f[k] ?? s[k] ?? ''; const cambia = (k) => (x) => hacer('ad_ajustes_guardar', { [k]: x }, 'Guardado', cargar);
+  const op = (k, t, ayuda) => <label className="flex items-start gap-3 py-3 text-sm"><Switch checked={!!s[k]} onCheckedChange={cambia(k)} /><span><b>{t}</b><span className="block text-slate-600">{ayuda}</span></span></label>;
+  const campo = (k, t) => <Txt etiqueta={t} value={v(k)} onChange={(e) => setF({ ...f, [k]: e.target.value })} />;
+  return <div className="space-y-4"><Caja titulo="Servicio"><div className="divide-y divide-slate-100">{op('activo', 'Consultas abiertas', 'Apágalo para dejar de recibir pacientes nuevos.')}{op('renovacion_habilitada', 'Renovación mensual', 'El paciente la elige con una casilla y puede cancelar cuando quiera.')}{op('comisiones_habilitadas', 'Comisión a médicos', 'Al apagarla solo se paga la cuota fija por consulta.')}{op('menores_habilitado', 'Atender de 12 a 17 años', 'Solo malestar general, con madre, padre o tutor presente. Requiere el visto bueno sanitario.')}{op('antibioticos_en_linea', 'Vender antibióticos en línea', 'Requiere el visto bueno sanitario.')}{op('transcripcion_habilitada', 'Transcripción de la consulta', 'Requiere activar el servicio de pago de Daily. Solo con permiso del paciente; el audio no se guarda.')}{op('whatsapp_habilitado', 'Avisos por WhatsApp a médicos', d.servicios.whatsapp ? 'Número conectado.' : 'Falta conectar el número de Meta.')}</div></Caja>
+    <Caja titulo="Pagos y contacto"><div className="grid sm:grid-cols-2 gap-3">{campo('pago_consulta', 'Pago al médico por consulta (MXN)')}{campo('comision_pct', 'Comisión en primera venta (%)')}{campo('envio', 'Envío (MXN)')}{campo('envio_gratis_desde', 'Envío gratis desde (MXN)')}{campo('soporte_email', 'Correo de atención a pacientes')}{campo('meta_pixel_id', 'ID del píxel de Meta')}</div><Button className="mt-3" disabled={!Object.keys(f).length} onClick={() => hacer('ad_ajustes_guardar', f, 'Ajustes guardados', async () => { await cargar(); setF({}); })}>Guardar</Button></Caja>
+    <Caja titulo="Revisión del responsable sanitario"><p className="text-sm text-slate-600 mb-2">Marca cada punto cuando el responsable sanitario lo haya revisado.</p><div className="divide-y divide-slate-100">{REVISION.map(([k, t]) => { const r = s.revision_sanitaria?.[k]; return <label key={k} className="flex items-start gap-3 py-3 text-sm"><input type="checkbox" className="w-5 h-5" checked={!!r?.listo} onChange={(e) => hacer('ad_ajustes_guardar', { revision: { clave: k, listo: e.target.checked } }, 'Guardado', cargar)} /><span>{t}{r?.listo && <span className="block text-slate-500">Revisado por {r.por}, {fechaHora(r.fecha)}</span>}</span></label>; })}</div></Caja></div>;
+};
+
+const TABS = [['consultas', 'Consultas', Consultas], ['medicos', 'Médicos', Medicos], ['paquetes', 'Paquetes', Paquetes], ['videos', 'Videos', Videos], ['mensajes', 'Mensajes', () => <Hilos accion="ad_mensajes" yo="admin" />], ['pagos', 'Pagos a médicos', Pagos], ['suscripciones', 'Renovaciones', Suscripciones], ['ajustes', 'Ajustes', Ajustes]];
+const AdminTelesalud = () => {
+  const [p, setP] = useSearchParams(); const tab = TABS.some(([k]) => k === p.get('ver')) ? p.get('ver') : 'consultas';
+  return <div className="space-y-4"><div className="flex flex-wrap items-center gap-3"><h1 className="text-2xl font-bold text-slate-900 flex-1">Telesalud</h1><Button variant="outline" onClick={() => copiar('https://apolofarmacia.com.mx/consulta')}><Copy className="w-4 h-4 mr-2" />Copiar enlace para pacientes</Button><Button asChild variant="outline"><Link to="/admin/orders">Ver envíos</Link></Button></div>
+    <Tabs value={tab} onValueChange={(v) => setP({ ver: v })}><TabsList className="flex-wrap h-auto justify-start">{TABS.map(([k, t]) => <TabsTrigger key={k} value={k}>{t}</TabsTrigger>)}</TabsList>{TABS.map(([k, , C]) => <TabsContent key={k} value={k}><C /></TabsContent>)}</Tabs></div>;
+};
+export default AdminTelesalud;

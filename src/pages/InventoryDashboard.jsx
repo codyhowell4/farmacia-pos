@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Helmet } from 'react-helmet';
-import { Plus, Edit, Trash2, LogOut, Search, AlertTriangle, Clock, Barcode, History, SlidersHorizontal, Upload, FileSpreadsheet, ChevronDown, ChevronUp, Link2, X, RefreshCw, UserCircle, ImagePlus } from 'lucide-react';
+import { Truck, Plus, Edit, Trash2, LogOut, Search, AlertTriangle, Clock, Barcode, History, SlidersHorizontal, Upload, FileSpreadsheet, ChevronDown, ChevronUp, Link2, X, RefreshCw, UserCircle, ImagePlus } from 'lucide-react';
 import ApoloBrand from '@/components/ApoloBrand';
 import StaffProfile from '@/components/StaffProfile';
 import { Button } from '@/components/ui/button';
@@ -926,6 +926,9 @@ const InventoryDashboard = () => {
                     ← Admin
                   </Button>
                 )}
+                <Button onClick={() => window.open('/empaque', '_blank')} variant="outline" className="text-apolo-navy border-apolo-navy/30 hover:bg-apolo-navy/5">
+                  <Truck className="w-4 h-4 mr-2" />Envíos
+                </Button>
                 <Button onClick={() => setProfileOpen(true)} variant="outline" className="text-apolo-navy border-apolo-navy/30 hover:bg-apolo-navy/5">
                   <UserCircle className="w-4 h-4 mr-2" />Mi Perfil
                 </Button>
