@@ -80,14 +80,19 @@
       var c = S.e && S.e.consulta, est = c && c.estado;
       if (est === 'espera' || est === 'aceptada') repetir(3000);
       else if (est === 'agendada' && !S.vista) repetir(15000);
+      else if (S.enLlamada) repetir(3000);
       else if (S.vista === 'mensajes') repetir(8000);
       else if (S.vista) repetir(S.recien ? 6000 : 20000);
     }
 
+    var pagando = function () { return Object.keys(S.pago).some(function (k) { return S.pago[k].tarjeta; }); };
     var esVisita = function (c) { return c && ['lista', 'espera', 'sin_medico', 'agendada', 'aceptada'].indexOf(c.estado) >= 0; };
     function dibujar() {
       var c = S.e.consulta;
-      if (S.enLlamada && (!c || c.estado !== 'aceptada')) { S.enLlamada = false; S.vista = 'recetas'; S.recien = true; S.pantalla = ''; hoja.hidden = true; }
+      if (S.enLlamada && (!c || c.estado !== 'aceptada')) {
+        if (pagando()) return; // the doctor hung up while the card form is open: let the patient finish
+        var q = S.e.pedido; S.enLlamada = false; S.vista = q && q.estado === 'pagado' && !q.direccion && q.tipo !== 'laboratorio' ? 'pedidos' : 'recetas'; S.recien = true; S.pantalla = ''; hoja.hidden = true;
+      }
       if (esVisita(c) && (!S.vista || c.estado === 'aceptada' && S.enLlamada)) return visita(c);
       if (!S.vista) S.vista = c || o.enApp ? 'recetas' : 'recetas';
       return portal();
@@ -103,7 +108,7 @@
       if (pinta('elige:' + c.estado, '<div class="ts-tarjeta"><h2>' + (sin ? 'Nuestros médicos están ocupados' : 'Hola, ' + esc(c.nombre) + '. ¿Cuándo quieres tu consulta?') + '</h2>' +
         '<p>' + (sin ? 'Nadie pudo tomar tu consulta en este momento. Elige un horario y te esperamos con tu médico.' : 'Tu primera consulta es gratis. También te enviamos tu enlace privado por correo.') + '</p>' +
         '<button class="ts-btn" data-a="ahora">' + (sin ? 'Volver a intentar ahora' : 'Ver a un médico ahora') + '</button>' +
-        '<h3>O elige día y hora</h3><div class="ts-horarios"><p>Buscando horarios…</p></div><button class="ts-texto" data-a="cancelar">Cancelar mi consulta</button></div>')) horarios();
+        '<h3>O elige día y hora</h3><div class="ts-horarios"><p>Cargando horarios…</p></div><button class="ts-texto" data-a="cancelar">Cancelar mi consulta</button></div>')) horarios();
     }
     async function horarios() {
       var caja = cuerpo.querySelector('.ts-horarios'); if (!caja) return;
@@ -126,10 +131,10 @@
         '<button class="ts-texto" data-a="cancelar">Cancelar mi cita</button></div>');
     }
     function espera(c) {
-      if (pinta('espera', '<div class="ts-tarjeta ts-centro"><h2>Estamos buscando a tu médico</h2><p class="ts-cuenta" role="timer" aria-label="Tiempo estimado de espera">5:00</p><p class="ts-estado" aria-live="polite"></p>' +
+      if (pinta('espera', '<div class="ts-tarjeta ts-centro"><h2>Estamos conectándote con tu médico</h2><p class="ts-cuenta" role="timer" aria-label="Tiempo estimado de espera">5:00</p><p class="ts-estado" aria-live="polite"></p>' +
         '<div class="ts-tip" aria-live="polite"></div><p class="ts-nota">Deja esta página abierta y ten tu identificación a la mano. Si te sientes peor o es una emergencia, llama al 911.</p><button class="ts-texto" data-a="cancelar">Salir de la espera</button></div>')) { S.tip = Math.floor(Math.random() * 20); consejo(); }
       var n = c.medicos_avisados, t = cuerpo.querySelector('.ts-estado');
-      var m = n > 1 ? 'Ya avisamos a ' + n + ' médicos. Uno de ellos te atenderá.' : n === 1 ? 'Ya avisamos a un médico. Está por responder.' : 'Tu lugar está apartado. Buscamos al siguiente médico disponible.';
+      var m = n > 1 ? 'Ya avisamos a ' + n + ' médicos. Uno de ellos te atenderá.' : n === 1 ? 'Ya avisamos a un médico. Está por responder.' : 'Tu lugar está apartado. Te atenderá el siguiente médico disponible.';
       if (t.textContent !== m) t.textContent = m;
       cuenta();
     }
@@ -141,15 +146,19 @@
     function consejo() { var x = cuerpo.querySelector('.ts-tip'), l = S.e && S.e.consulta && S.e.consulta.consejos; if (x && l && l.length) { x.innerHTML = '<b>¿Sabías que…?</b><p>' + esc(l[S.tip++ % l.length]) + '</p>'; } }
     tic = setInterval(function () { cuenta(); if (Math.floor(Date.now() / 1000) % 9 === 0) consejo(); }, 1000);
     function listo(c) {
+      hoja.hidden = true; // offers belong to the call, never to this screen
       if (pinta('listo', '<div class="ts-tarjeta ts-centro"><h2>Tu médico está listo</h2>' + medico(c.medico) + '<button class="ts-btn" data-a="entrar">Entrar a la videollamada</button><p class="ts-nota">Permite el uso de tu cámara y micrófono. La videollamada no se graba.' + (c.transcripcion ? ' Con tu permiso, se guardará un texto de la conversación en tu expediente.' : '') + '</p></div>')) { aviso(); document.title = 'Tu médico está listo | Farmacia Apolo'; }
     }
+    // Offers show over the video and only while the server confirms that patient
+    // and doctor are both in the call. The iframe is never touched here.
     function llamada() {
-      var ped = S.e.pedido;
+      var ped = S.e.pedido, juntos = S.e.en_llamada;
+      if (pagando()) return;
+      S.fuera = juntos === false ? (S.fuera || 0) + 1 : 0;
+      if (!ped && S.ofrecido && (juntos == null || S.fuera === 1)) return; // one missed check is not a hang-up
       var firma = ped ? [ped.id, ped.estado, ped.entrega, !!ped.direccion].join() : (S.e.receta_lista ? 'receta' : '');
       if (S.firma === firma) return;
-      var pagando = ped && S.pago[ped.id] && S.pago[ped.id].tarjeta && ped.estado === 'por_pagar';
-      if (pagando) return;
-      S.firma = firma;
+      S.firma = firma; S.ofrecido = ped;
       if (!ped) { hoja.hidden = true; return; }
       if (ped.estado === 'rechazado') { hoja.hidden = true; return; }
       hoja.hidden = false; hoja.innerHTML = '<div class="ts-hoja-cab"><b>' + (ped.estado === 'pagado' ? 'Tu compra' : ped.tipo === 'laboratorio' ? 'Tu médico te pide estos estudios' : ped.tipo === 'paquete' ? 'Tu médico te recomienda' : 'Tu pedido') + '</b><button type="button" class="ts-texto" data-a="plegar" aria-expanded="true">Ocultar</button></div><div class="ts-hoja-cuerpo">' + pedido(ped) + '</div>';
@@ -193,7 +202,7 @@
       var d = p.direccion || {};
       return '<form data-f="direccion"><h4>¿A dónde lo enviamos?</h4>' + campo('recibe', 'Nombre de quien recibe', d.recibe, 'required autocomplete="name"') + campo('telefono', 'Celular', d.telefono, 'required inputmode="numeric" autocomplete="tel-national"') + campo('calle', 'Calle', d.calle, 'required autocomplete="address-line1"') + '<div class="ts-dos">' + campo('numero', 'Número', d.numero, 'required') + campo('interior', 'Interior (opcional)', d.interior) + '</div>' + campo('colonia', 'Colonia', d.colonia, 'required') + '<div class="ts-dos">' + campo('alcaldia', 'Alcaldía', d.alcaldia, 'required') + campo('cp', 'Código postal', d.cp || p.cp, 'required inputmode="numeric" maxlength="5"') + '</div>' + campo('referencias', 'Referencias (opcional)', d.referencias) + '<button class="ts-btn">Guardar dirección</button></form>';
     }
-    var buscar = function (id) { return (S.e && S.e.pedido && S.e.pedido.id === id && S.enLlamada) ? S.e.pedido : (S.p && S.p.pedidos.find(function (x) { return x.id === id; })) || S.carritoPedido || (S.e && S.e.pedido); };
+    var buscar = function (id) { return (S.e && S.e.pedido && S.e.pedido.id === id && S.enLlamada) ? S.e.pedido : (S.enLlamada && S.ofrecido && S.ofrecido.id === id) ? S.ofrecido : (S.p && S.p.pedidos.find(function (x) { return x.id === id; })) || S.carritoPedido || (S.e && S.e.pedido); };
     var redibuja = function (art, p) { var t = document.createElement('div'); t.innerHTML = pedido(p); art.replaceWith(t.firstChild); };
 
     async function tarjeta(art, p, datos) {
@@ -224,7 +233,7 @@
       if (S.pantalla === 'portal:' + llave && !forzar) {
         // quiet refresh: never while someone is typing or paying
         if (cuerpo.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT|IFRAME/.test(document.activeElement.tagName)) return;
-        if (Object.keys(S.pago).some(function (k) { return S.pago[k].tarjeta; }) || cuerpo.querySelector('details[open], .ts-carrito:not(:empty)')) return;
+        if (pagando() || cuerpo.querySelector('details[open], .ts-carrito:not(:empty)')) return;
       }
       try { S.p = await api('portal'); } catch (e) { return error(e.message); }
       if (S.vista !== llave || !vivo) return;
@@ -291,7 +300,7 @@
       hora: async function (b) { if (!confirm('¿Agendar el ' + dia(b.dataset.v) + ' a las ' + hora(b.dataset.v) + '?')) return; try { await api('agendar', { inicio: b.dataset.v }); S.pantalla = ''; await ciclo(); } catch (e) { horarios(); throw e; } },
       cancelar: async function () { if (!confirm('¿Seguro que quieres cancelar?')) return; await api('cancelar'); S.vista = 'citas'; S.pantalla = ''; await ciclo(); },
       entrar: async function () {
-        var v = await api('video'); S.enLlamada = true; S.firma = null; S.pantalla = 'llamada';
+        var v = await api('video'); S.enLlamada = true; S.firma = null; S.ofrecido = null; S.pago = {}; hoja.hidden = true; S.pantalla = 'llamada';
         cuerpo.innerHTML = '<div class="ts-video"><iframe title="Videollamada con tu médico" allow="camera; microphone; autoplay; fullscreen; display-capture" allowfullscreen src="' + esc(v.url + (v.url.indexOf('?') < 0 ? '?' : '&') + 't=' + v.token) + '"></iframe></div><p class="ts-nota">¿No ves o no escuchas a tu médico? <button type="button" class="ts-liga" data-a="entrar">Reconectar la llamada</button></p>'; cuerpo.scrollIntoView({ block: 'start' }); await ciclo();
       },
       plegar: function (b) { var x = hoja.querySelector('.ts-hoja-cuerpo'); x.hidden = !x.hidden; b.textContent = x.hidden ? 'Ver' : 'Ocultar'; b.setAttribute('aria-expanded', String(!x.hidden)); },

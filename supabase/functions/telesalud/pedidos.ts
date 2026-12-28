@@ -1,6 +1,7 @@
 // Orders, payments, renewals and the post-visit email. Shared by the patient,
 // doctor, admin and cron handlers.
 import { ajustes, correo, db, enlacePaciente, esc, exige, Falla, fechaDia, hoyMx, J, ok, pesos, plano, stripe, sumaDias } from './lib.ts';
+import { anularPendiente } from './paciente.ts';
 
 export const vigencia = (rx: J) => (rx.expires_at || sumaDias(rx.prescription_date, 30)) as string;
 export const rxValida = (rx: J | null | undefined, enFecha = hoyMx()) =>

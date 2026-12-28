@@ -1,5 +1,5 @@
 // Doctor side: invitation sign-up, online status, alerts, call, packages.
-import { ajustes, correo, correosAdmin, correoValido, conRol, db, edad, exige, Falla, hoyMx, ipDe, J, limite, lunesDe, ok, pase, sala, sha256, stripe, telValido, txt, uuid, Usuario, whatsappListo } from './lib.ts';
+import { ajustes, correo, correosAdmin, correoValido, conRol, db, edad, enLlamada, exige, Falla, hoyMx, ipDe, J, limite, lunesDe, ok, pase, sala, sha256, stripe, telValido, txt, uuid, Usuario, whatsappListo } from './lib.ts';
 import { articulosPaquete, correoVisita, envioPara, faltaEnReceta, finalizarPago, problemaPaquete, recetasDe, rxValida, vigencia } from './pedidos.ts';
 import { anularPendiente } from './paciente.ts';
 
@@ -67,13 +67,13 @@ const consultaMia = async (u: Usuario, id: unknown) => {
   const { data: c } = await db.from('tele_consults').select('*').eq('id', uuid(id)).eq('doctor_id', u.id).maybeSingle();
   exige(c, 'Esta consulta no está asignada a ti.', 403); return c as J;
 };
+const motivosDe = (c: J): string[] => [c.oferta, ...(c.adicionales || [])];
 const resumen = async (c: J) => {
   const [{ data: cli }, { data: of }] = await Promise.all([
     db.from('customers').select('id,full_name,date_of_birth,sexo,guardian_name,guardian_relationship').eq('id', c.customer_id).single(),
-    db.from('tele_offers').select('nombre,preguntas').eq('slug', c.oferta).single()]);
-  return { id: c.id, estado: c.estado, oferta: of?.nombre, cita: c.appointment_id, paciente: { id: cli!.id, nombre: cli!.full_name, edad: cli!.date_of_birth ? edad(cli!.date_of_birth) : null, sexo: cli!.sexo },
+    db.from('tele_offers').select('slug,nombre').in('slug', motivosDe(c)).order('orden')]);
+  return { id: c.id, estado: c.estado, oferta: of?.find((o) => o.slug === c.oferta)?.nombre, adicionales: (of || []).filter((o) => o.slug !== c.oferta).map((o) => o.nombre), cita: c.appointment_id, paciente: { id: cli!.id, nombre: cli!.full_name, edad: cli!.date_of_birth ? edad(cli!.date_of_birth) : null, sexo: cli!.sexo },
     tutor: c.es_menor ? `${cli!.guardian_name} (${cli!.guardian_relationship})` : null, ubicacion: c.ubicacion, motivo: c.motivo,
-    respuestas: ((of?.preguntas || []) as J[]).filter((q) => !q.urgente).map((q) => ({ texto: q.texto, si: !!c.respuestas?.[q.id] })),
     programada: c.programada, en_cola_desde: c.en_cola_desde, aceptada_at: c.aceptada_at, paciente_conectado: !!c.paciente_visto_at && Date.now() - Date.parse(c.paciente_visto_at) < 45000, transcripcion: c.consentimiento_transcripcion };
 };
 const estado = async (u: Usuario, b: J) => {
@@ -108,7 +108,7 @@ const aceptar = async (u: Usuario, id: string) => {
   }
   const c = await consultaMia(u, id); const r = await resumen(c);
   await sala(c);
-  const notas = [`Telesalud: ${r.oferta}`, r.motivo ? `Motivo: ${r.motivo}` : '', `Ubicación referida: ${r.ubicacion}`, `Cuestionario: ${r.respuestas.map((x) => `${x.texto} ${x.si ? 'Sí' : 'No'}`).join(' · ')}`, r.tutor ? `Tutor presente: ${r.tutor}` : ''].filter(Boolean).join('\n');
+  const notas = [`Telesalud. Motivo principal: ${r.oferta}`, r.adicionales.length ? `También le interesa: ${r.adicionales.join(', ')}` : '', r.motivo ? `En sus palabras: ${r.motivo}` : '', `Ubicación referida: ${r.ubicacion}`, r.tutor ? `Tutor presente: ${r.tutor}` : ''].filter(Boolean).join('\n');
   await db.from('appointments').update({ notes: notas }).eq('id', cita).is('notes', null);
   return { consulta: r };
 };
@@ -120,18 +120,20 @@ const llamada = async (c: J) => {
     if (pi?.status === 'succeeded') { await finalizarPago(o, pi); o.estado = 'pagado'; }
   }
   const rxs = c.appointment_id ? await recetasDe([c.appointment_id]) : [];
-  return { consulta: await resumen(c), recetas: rxs.map((r) => ({ id: r.id, folio: r.prescription_number, vence: vigencia(r), medicamentos: (r.medications || []).map((m: J) => m.medication) })),
+  return { consulta: { ...(await resumen(c)), en_llamada: await enLlamada(c) }, recetas: rxs.map((r) => ({ id: r.id, folio: r.prescription_number, vence: vigencia(r), medicamentos: (r.medications || []).map((m: J) => m.medication) })),
     pedidos: (peds || []).map((o) => ({ id: o.id, tipo: o.tipo, package_id: o.package_id, nombre: o.nombre, total: Number(o.total), estado: o.estado })) };
 };
 const paquetes = async (c: J) => {
   const [ps, lab, rxs] = await Promise.all([
-    db.from('tele_packages').select('*').eq('oferta', c.oferta).eq('estado', 'activo').order('nivel'),
+    db.from('tele_packages').select('*').in('oferta', motivosDe(c)).eq('estado', 'activo').order('nivel'),
     db.from('inventory').select('id,name,price,department').eq('org_id', c.org_id).ilike('department', 'LABORATORIO%').gt('price', 0).order('name'),
     c.appointment_id ? recetasDe([c.appointment_id]) : []]);
   const rx = rxs.find((r) => rxValida(r)) || null;
+  const { data: ofs } = await db.from('tele_offers').select('slug,nombre').in('slug', motivosDe(c));
+  const orden = (p: J) => motivosDe(c).indexOf(p.oferta) * 10 + p.nivel;
   return {
-    paquetes: await Promise.all((ok(ps) as J[]).map(async (p) => { const it = await articulosPaquete(p.id); const prob = problemaPaquete(p, it) || faltaEnReceta(it, rx);
-      return { id: p.id, nivel: p.nivel, nombre: p.nombre, descripcion: p.descripcion, incluye: p.incluye, precio: Number(p.precio), requiere_receta: p.requiere_receta, problema: prob,
+    paquetes: await Promise.all((ok(ps) as J[]).sort((a, z) => orden(a) - orden(z)).map(async (p) => { const it = await articulosPaquete(p.id); const prob = problemaPaquete(p, it) || faltaEnReceta(it, rx);
+      return { id: p.id, oferta: ofs?.find((o) => o.slug === p.oferta)?.nombre, nivel: p.nivel, nombre: p.nombre, descripcion: p.descripcion, incluye: p.incluye, precio: Number(p.precio), requiere_receta: p.requiere_receta, problema: prob,
         receta_pide: it.filter((i) => i.es_receta).map((i) => ({ principio: i.principio, producto: i.inventory.name, cantidad: i.cantidad })) }; })),
     laboratorios: (ok(lab) as J[]).map((x) => ({ id: x.id, nombre: x.name, precio: Number(x.price) })),
   };
@@ -140,10 +142,16 @@ const limpiar = async (c: J, tipo: string[]) => {
   const { data } = await db.from('tele_orders').select('*').eq('consult_id', c.id).in('tipo', tipo).in('estado', ['recomendado', 'por_pagar', 'rechazado']);
   for (const o of data || []) await anularPendiente(o);
 };
+// Recommendations appear on the patient's screen over the video, so the call must be in progress.
+const exigeLlamada = async (c: J) => {
+  const v = await enLlamada(c);
+  exige(v !== null, 'No pudimos confirmar la videollamada. Intenta de nuevo en unos segundos.', 503, 'SIN_LLAMADA');
+  exige(v, 'Espera a que el paciente esté contigo en la videollamada para enviarle una recomendación.', 409, 'SIN_LLAMADA');
+};
 const recomendar = async (u: Usuario, b: J) => {
   const c = await consultaMia(u, b.consulta); const s = await ajustes();
-  exige(c.estado === 'aceptada', 'Solo puedes recomendar durante la consulta.', 409);
-  const p = ok(await db.from('tele_packages').select('*').eq('id', uuid(b.paquete)).eq('oferta', c.oferta).single()) as J;
+  exige(c.estado === 'aceptada', 'Solo puedes recomendar durante la consulta.', 409); await exigeLlamada(c);
+  const p = ok(await db.from('tele_packages').select('*').eq('id', uuid(b.paquete)).in('oferta', motivosDe(c)).single()) as J;
   const it = await articulosPaquete(p.id); const rx = (await recetasDe([c.appointment_id])).find((r) => r.doctor_id === u.id && rxValida(r)) || null;
   const prob = problemaPaquete(p, it) || faltaEnReceta(it, rx) || (p.requiere_receta && !rx ? 'Primero genera y firma la receta de esta consulta' : null);
   exige(!prob, prob || '', 409);
@@ -155,12 +163,12 @@ const recomendar = async (u: Usuario, b: J) => {
   const sub = Number(p.precio), envio = envioPara(s, sub);
   // Line prices: list price, scaled down only if the list total exceeds the package price.
   const lista = it.reduce((t, i) => t + Number(i.inventory.price) * i.cantidad, 0); const f = lista > sub ? sub / lista : 1;
-  const o = ok(await db.from('tele_orders').insert({ org_id: c.org_id, consult_id: c.id, customer_id: c.customer_id, doctor_id: u.id, oferta: c.oferta, tipo: 'paquete', package_id: p.id, prescription_id: rx?.id || null, nombre: p.nombre,
+  const o = ok(await db.from('tele_orders').insert({ org_id: c.org_id, consult_id: c.id, customer_id: c.customer_id, doctor_id: u.id, oferta: p.oferta, tipo: 'paquete', package_id: p.id, prescription_id: rx?.id || null, nombre: p.nombre,
     renglones: it.map((i) => ({ inventory_id: i.inventory_id, name: i.inventory.name, cantidad: i.cantidad, precio: Math.floor(Number(i.inventory.price) * f * 100) / 100, receta: i.es_receta })), subtotal: sub, envio, total: sub + envio }).select('id').single()) as J;
   return { pedido: o.id };
 };
 const recomendarLab = async (u: Usuario, b: J) => {
-  const c = await consultaMia(u, b.consulta); exige(c.estado === 'aceptada', 'Solo puedes pedir estudios durante la consulta.', 409);
+  const c = await consultaMia(u, b.consulta); exige(c.estado === 'aceptada', 'Solo puedes pedir estudios durante la consulta.', 409); await exigeLlamada(c);
   const ids = [...new Set((b.estudios || []).map(uuid))].slice(0, 12); exige(ids.length, 'Elige al menos un estudio');
   const inv = ok(await db.from('inventory').select('id,name,price').in('id', ids).ilike('department', 'LABORATORIO%').gt('price', 0)) as J[]; exige(inv.length === ids.length, 'Algún estudio ya no está disponible');
   await limpiar(c, ['laboratorio']); const sub = inv.reduce((t, x) => t + Number(x.price), 0);

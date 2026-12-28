@@ -1,6 +1,6 @@
 // Patient side: public booking page (token) and customer app (JWT).
 import {
-  ajustes, Alcance, alcance, correo, correosAdmin, correoValido, db, edad, enlacePaciente, exige, Falla, fechaLarga, hacerToken,
+  ajustes, Alcance, alcance, correo, correosAdmin, correoValido, db, edad, enlacePaciente, enLlamada, exige, Falla, fechaLarga, hacerToken,
   hoyMx, ipDe, J, limite, ok, pase, plano, sala, sha256, stripe, telValido, txt, usuario, uuid,
 } from './lib.ts';
 import QRCode from 'npm:qrcode@1.5.4';
@@ -19,14 +19,14 @@ const nombrePila = (s: string) => txt(s).split(' ')[0];
 const config = async () => {
   const s = await ajustes();
   const [of, tx, { count }, online] = await Promise.all([
-    db.from('tele_offers').select('slug,nombre,descripcion,preguntas,consejos,permite_menores').eq('activo', true).order('orden'),
+    db.from('tele_offers').select('slug,nombre,descripcion,consejos,permite_menores').eq('activo', true).order('orden'),
     db.from('consent_texts').select('type,version,title,content').eq('active', true).in('type', [...CONSENTS, ...(s.transcripcion_habilitada ? ['transcripcion'] : [])]),
     db.from('tele_doctors').select('profile_id', { count: 'exact', head: true }).eq('estado', 'aprobado'),
     db.from('tele_doctors').select('profile_id').eq('estado', 'aprobado').eq('en_linea', true).gte('last_seen', new Date(Date.now() - 150000).toISOString()).limit(1),
   ]);
   return {
     activo: s.activo, hay_medicos: (count || 0) > 0, medico_en_linea: (online.data || []).length > 0,
-    ofertas: (ok(of) as J[]).map((o) => ({ ...o, permite_menores: o.permite_menores && s.menores_habilitado })),
+    ofertas: (ok(of) as J[]).map((o) => ({ ...o, preguntas: [] /* pages cached before the symptom screen was removed */, permite_menores: o.permite_menores && s.menores_habilitado })),
     consentimientos: ok(tx), meta_pixel_id: s.meta_pixel_id, soporte_email: s.soporte_email,
   };
 };
@@ -53,13 +53,6 @@ const iniciar = async (req: Request, b: J) => {
   exige(s.activo, 'La consulta por video no está disponible en este momento.', 503);
   const of = ok(await db.from('tele_offers').select('*').eq('slug', txt(b.oferta, 30)).eq('activo', true).maybeSingle()) as J;
   exige(of?.slug, 'Elige el motivo de tu consulta');
-  const resp: J = {};
-  for (const q of of.preguntas as J[]) {
-    exige(typeof b.respuestas?.[q.id] === 'boolean', 'Responde todas las preguntas');
-    resp[q.id] = b.respuestas[q.id];
-  }
-  // Emergencies never enter the queue and nothing is stored.
-  if ((of.preguntas as J[]).some((q) => q.urgente && resp[q.id])) return { urgente: true };
 
   const nombre = txt(b.nombre, 120), email = correoValido(b.email), telefono = telValido(b.telefono);
   exige(nombre.split(' ').length >= 2, 'Escribe tu nombre completo');
@@ -75,6 +68,10 @@ const iniciar = async (req: Request, b: J) => {
     exige(txt(b.tutor?.nombre).split(' ').length >= 2 && txt(b.tutor?.parentesco) && /^[A-Za-z0-9]{4}$/.test(String(b.tutor?.identificacion || '')) && b.tutor?.presente === true,
       'Necesitamos los datos de la madre, el padre o tutor, y que esté presente en la consulta.');
   }
+  // Optional add-ons. For a minor only the reasons open to minors are kept.
+  const pide = (Array.isArray(b.adicionales) ? b.adicionales : []).slice(0, 10).map((x: unknown) => txt(x, 30));
+  const { data: mas } = pide.length ? await db.from('tele_offers').select('slug,permite_menores').eq('activo', true).neq('slug', of.slug).in('slug', pide) : { data: [] };
+  const adicionales = (mas || []).filter((o) => !menor || o.permite_menores).map((o) => o.slug);
   const firmante = txt(b.firma, 120);
   exige(plano(firmante) === plano(menor ? txt(b.tutor.nombre, 120) : nombre), menor ? 'La firma debe ser el nombre completo del tutor' : 'Firma con tu nombre completo, tal como lo escribiste arriba');
   exige(CONSENTS.every((t) => b.consentimientos?.[t] === true), 'Acepta los documentos para continuar');
@@ -105,25 +102,28 @@ const iniciar = async (req: Request, b: J) => {
   if (/^[0-9a-f-]{36}$/.test(b.lead || '')) leadId = (await db.from('tele_leads').select('id').eq('id', b.lead).maybeSingle()).data?.id || null;
   const c = ok(await db.from('tele_consults').insert({
     id, org_id: s.org_id, token_hash: await sha256(token), lead_id: leadId, oferta: of.slug, customer_id: cli.id, email, telefono, ubicacion,
-    respuestas: resp, motivo: txt(b.motivo, 500) || null, es_menor: menor, consentimiento_transcripcion: tipos.includes('transcripcion'), paciente_visto_at: new Date().toISOString(),
+    adicionales, motivo: txt(b.motivo, 500) || null, es_menor: menor, consentimiento_transcripcion: tipos.includes('transcripcion'), paciente_visto_at: new Date().toISOString(),
   }).select('*').single()) as J;
   await correo(email, 'Tu enlace para la consulta', { titulo: `Hola, ${nombrePila(nombre)}`, parrafos: ['Este es tu enlace privado para volver a tu consulta, ver tu receta, tus pedidos y escribirle a tu médico.', 'Guárdalo: lo vas a necesitar.'], boton: ['Abrir mi consulta', await enlacePaciente(c.id)] });
   return { t: token, estado: c.estado };
 };
 
+const ofrecido = (o: J) => ['paquete', 'laboratorio'].includes(o.tipo) && ['recomendado', 'por_pagar'].includes(o.estado);
 const estado = async (a: Alcance) => {
   const c = a.actual;
   if (!c) return { consulta: null };
   const s = await ajustes();
   if (!a.usuario || ['espera', 'aceptada', 'agendada', 'lista', 'sin_medico'].includes(c.estado)) await db.from('tele_consults').update({ paciente_visto_at: new Date().toISOString() }).eq('id', c.id);
-  const [{ data: of }, { data: cli }, med, { count }, { data: ped }, rxs] = await Promise.all([
+  const [{ data: of }, { data: cli }, med, { count }, { data: ped }, rxs, juntos] = await Promise.all([
     db.from('tele_offers').select('nombre,consejos').eq('slug', c.oferta).single(),
     db.from('customers').select('full_name').eq('id', c.customer_id).single(),
     ['aceptada', 'completada', 'agendada'].includes(c.estado) ? medicoPublico(c.doctor_id) : null,
     db.from('tele_alerts').select('id', { count: 'exact', head: true }).eq('consult_id', c.id),
     db.from('tele_orders').select('*').eq('consult_id', c.id).neq('estado', 'cancelado').neq('tipo', 'renovacion').order('created_at', { ascending: false }).limit(1).maybeSingle(),
-    c.appointment_id ? recetasDe([c.appointment_id]) : [],
+    c.appointment_id ? recetasDe([c.appointment_id]) : [], enLlamada(c),
   ]);
+  // During the visit an offer is only sent while patient and doctor are together in the call.
+  const oculto = ped && c.estado === 'aceptada' && ofrecido(ped) && juntos !== true;
   return {
     ahora: new Date().toISOString(),
     consulta: {
@@ -131,7 +131,7 @@ const estado = async (a: Alcance) => {
       programada: c.programada, en_cola_desde: c.en_cola_desde, aceptada_at: c.aceptada_at, medicos_avisados: count || 0,
       puede_entrar: c.estado === 'aceptada' || (c.estado === 'agendada' && Date.parse(c.programada) - Date.now() < 10 * 60000), transcripcion: c.consentimiento_transcripcion,
     },
-    pedido: ped ? await verPedido(ped, s) : null, receta_lista: rxs.length > 0, verificado: a.verificado,
+    en_llamada: juntos, pedido: ped && !oculto ? await verPedido(ped, s) : null, receta_lista: rxs.length > 0, verificado: a.verificado,
   };
 };
 
@@ -199,7 +199,7 @@ const direccion = async (o: J, b: J) => {
 
 // Prefilled cart from a signed receta (exact inventory name, as the doctor picked it).
 const NO_LINEA = /antibi/i;
-const plano = (x: unknown) => String(x || '').trim().replace(/\s+/g, ' ').toLowerCase();
+const nombreInv = (x: unknown) => String(x || '').trim().replace(/\s+/g, ' ').toLowerCase();
 const carrito = async (a: Alcance, rxId: string) => {
   const citas = a.consultas.map((c) => c.appointment_id).filter(Boolean);
   const { data: rx } = await db.from('prescriptions').select('*').eq('id', uuid(rxId)).maybeSingle();
@@ -209,7 +209,7 @@ const carrito = async (a: Alcance, rxId: string) => {
   for (const m of (rx.medications || []) as J[]) {
     const { data: cand } = await db.from('inventory').select('id,name,price,quantity,department,controlled_group,expiration_date,item_type').eq('org_id', s.org_id).ilike('name', '%' + txt(m.medication).split(/\s+/)[0].replace(/([%_\\])/g, '\\$1') + '%').order('quantity', { ascending: false }).limit(1000);
     // Names in inventory carry stray spaces; compare them normalised.
-    const inv = (cand || []).find((x) => plano(x.name) === plano(m.medication));
+    const inv = (cand || []).find((x) => nombreInv(x.name) === nombreInv(m.medication));
     const motivo = !inv || inv.item_type === 'service' ? 'No lo tenemos en línea; puedes surtirlo en la farmacia que prefieras.'
       : inv.controlled_group ? 'Solo se surte en persona con tu receta.'
       : NO_LINEA.test(inv.department || '') && !s.antibioticos_en_linea ? 'Los antibióticos se surten en sucursal con tu receta.'
@@ -266,14 +266,15 @@ const portal = async (a: Alcance) => {
     db.from('tele_offers').select('slug,nombre'), Promise.all(docs.map(async (d) => ({ id: d, ...(await medicoPublico(d)) }))), mensajesDe(a),
   ]);
   const canc = ok(await db.from('tele_orders').select('*').in('consult_id', ids).eq('estado', 'cancelado').not('sale_id', 'is', null)) as J[];
+  const enCurso = new Set(a.consultas.filter((c) => c.estado === 'aceptada').map((c) => c.id)); // those offers live in the call
   const pagados = (peds || []).filter((o) => o.estado === 'pagado');
   const nom = (sl: string) => (ofs || []).find((o) => o.slug === sl)?.nombre || '';
   return {
     consultas: a.consultas.map((c) => ({ id: c.id, estado: c.estado, oferta: nom(c.oferta), fecha: c.programada || c.aceptada_at || c.created_at, medico: (meds as J[]).find((m) => m.id === c.doctor_id)?.nombre || null })),
     recetas: rxs.map((r) => ({ id: r.id, consulta: a.consultas.find((c) => c.appointment_id === r.appointment_id)?.id || null, folio: r.prescription_number, fecha: r.prescription_date, medico: r.doctor_name, vence: vigencia(r), vigente: rxValida(r), medicamentos: (r.medications || []).map((m: J) => m.medication) })),
-    pedidos: await Promise.all([...(peds || []), ...canc].map((o) => verPedido(o, s))),
+    pedidos: await Promise.all([...(peds || []).filter((o) => !(ofrecido(o) && enCurso.has(o.consult_id))), ...canc].map((o) => verPedido(o, s))),
     suscripciones: (subs || []).map((x) => ({ id: x.id, nombre: (x as J).tele_packages?.nombre, precio: Number(x.precio), dias: x.dias, estado: x.estado, proximo_cobro: x.proximo_cobro, vence: x.vence })),
-    videos: await videosPara([...new Set(a.consultas.filter((c) => c.estado === 'completada' || pagados.some((o) => o.consult_id === c.id)).map((c) => c.oferta))], pagados.map((o) => o.package_id).filter(Boolean)),
+    videos: await videosPara([...new Set(a.consultas.filter((c) => c.estado === 'completada' || pagados.some((o) => o.consult_id === c.id)).map((c) => c.oferta).concat(pagados.map((o) => o.oferta)))], pagados.map((o) => o.package_id).filter(Boolean)),
     mensajes: mens, medicos: meds, soporte_email: s.soporte_email, verificado: a.verificado,
   };
 };

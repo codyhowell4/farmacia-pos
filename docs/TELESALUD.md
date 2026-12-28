@@ -1,6 +1,6 @@
 # Telesalud (consulta por video)
 
-Flujo: `apolofarmacia.com.mx/consulta` → datos → preguntas de alarma → consentimientos → médico ahora o cita →
+Flujo: `apolofarmacia.com.mx/consulta` → contacto → motivo (del anuncio, con extras opcionales) → datos y consentimientos → médico ahora o cita →
 videollamada → nota y receta firmada → paquete o carrito → pago → envío.
 
 ## Piezas
@@ -17,6 +17,9 @@ videollamada → nota y receta firmada → paquete o carrito → pago → envío
 
 ## Reglas
 - Aviso a médicos en línea por turnos cada 30 s; a los 3 min la consulta pasa a `sin_medico`, se ofrece cita y se avisa al admin.
+- Motivo: `consulta.js` lo lee de `motivo`, `utm_campaign` o `utm_content` (palabras en `CLAVES`; p. ej. peso, cabello, gripe, presion, masculina, acne) y ya no lo pregunta: ofrece los demás como extras (`tele_consults.adicionales`). Sin parámetro, se pregunta. Enlace para la pantalla final del formulario de Meta: `https://apolofarmacia.com.mx/consulta?utm_source=facebook&utm_medium=lead_form&utm_campaign=cabello`.
+- No hay cuestionario de síntomas (decisión de Cody, 28 dic 2026): solo la línea del 911 y la edad mínima. `respuestas` y `tele_offers.preguntas` quedan por historial.
+- Paquetes y estudios se recomiendan solo con médico y paciente dentro de la sala: el servidor lo confirma con la presencia de Daily (`enLlamada`) y si no, responde `SIN_LLAMADA`. El paciente los ve sobre el video; nunca en «Tu médico está listo» ni en su portal mientras la consulta sigue abierta. Si no pagó, los encuentra después en Mi paquete.
 - Un médico ve solo a sus pacientes y a los pacientes en espera que nunca han tenido médico (RLS + función).
 - El paquete con medicamentos exige receta firmada de esa consulta. El médico nunca ve la tarjeta.
 - Precios de paquetes: nunca en anuncios ni en `/consulta`.
@@ -42,6 +45,7 @@ Oculta en la app del paciente con `PAID_VIDEO_ENABLED = false` (`public/customer
 6. Productos, textos y precios de los paquetes.
 7. Permiso o aviso de publicidad ante COFEPRIS (LGS 310, RLGSMP 40 y 79).
 8. Registro sanitario y cadena de frío de los péptidos.
+9. Se quitaron las preguntas de alarma antes de la consulta: el médico debe descartar urgencias al iniciar la llamada. El aviso v4 todavía menciona el «cuestionario de síntomas»; quitarlo en la siguiente versión.
 
 ## Pruebas
 `tools/sql-tests/telesalud.sql` trae su propio `begin` / `rollback`; no se los quites: sin ellos deja usuarios, pedidos y ventas falsas en producción.

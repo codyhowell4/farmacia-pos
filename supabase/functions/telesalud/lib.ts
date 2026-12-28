@@ -190,9 +190,20 @@ export const sala = async (c: J): Promise<string> => {
   });
   return nueva!.url;
 };
+// Are doctor and patient both inside the room right now? null = Daily did not answer.
+export const enLlamada = async (c: J): Promise<boolean | null> => {
+  if (c.estado !== 'aceptada' || !c.paciente_entro_at) return false;
+  try {
+    const p = ((await daily('GET', `rooms/tele-${c.id}/presence`))?.data || []) as J[];
+    if (p.length < 2) return false;
+    let medico = (x: J) => x.userId === 'medico';
+    if (!p.some(medico)) { const { data } = await db.from('profiles').select('full_name').eq('id', c.doctor_id).single(); medico = (x) => !!data?.full_name && x.userName === data.full_name; }
+    return p.some(medico) && p.some((x) => !medico(x)); // the room is private: whoever is not the doctor is the patient
+  } catch { return null; }
+};
 export const pase = async (c: J, nombre: string, medico: boolean) => {
   const d = await daily('POST', 'meeting-tokens', { properties: {
-    room_name: 'tele-' + c.id, user_name: nombre, exp: Math.floor(Date.now() / 1000) + 90 * 60, is_owner: medico } });
+    room_name: 'tele-' + c.id, user_name: nombre, user_id: medico ? 'medico' : 'paciente', exp: Math.floor(Date.now() / 1000) + 90 * 60, is_owner: medico } });
   return d!.token as string;
 };
 

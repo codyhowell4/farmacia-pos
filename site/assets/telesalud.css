@@ -51,8 +51,7 @@
 /* Booking steps */
 .ts-paso{color:var(--az);font-weight:800;font-size:15px}
 .ts-motivos{display:grid;gap:10px}.ts-motivos button{text-align:left;border:1.5px solid #B9C2DB;background:#fff;border-radius:16px;padding:16px 18px;font:inherit;color:var(--tx);cursor:pointer;min-height:64px}.ts-motivos b{display:block;font-size:17px}.ts-motivos span{color:var(--mu);font-size:15px}.ts-motivos button:hover{border-color:var(--az);background:#EEF1FC}
-.ts-pregunta{border:0;padding:0 0 14px;margin:0;border-bottom:1px solid var(--li);display:flex;flex-wrap:wrap;gap:10px;align-items:center}.ts-pregunta legend{padding:0;font-weight:600;margin-bottom:8px}
-.ts-sino{position:relative;flex:1}.ts-sino input{position:absolute;opacity:0;inset:0}.ts-sino span{display:flex;align-items:center;justify-content:center;min-height:48px;border:1.5px solid #B9C2DB;border-radius:12px;font-weight:700}.ts-sino input:checked+span{background:var(--az);border-color:var(--az);color:#fff}.ts-sino input:focus-visible+span{outline:3px solid #8E9BE8;outline-offset:2px}
+.ts-btn.ts-enorme{min-height:68px;font-size:20px}.ts-extras{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:4px 16px;border-top:1px solid var(--li);padding-top:10px}.ts-extras .ts-check{font-size:17px;min-height:48px;align-items:center}
 .ts-doc{border:1px solid var(--li);border-radius:14px;padding:12px 14px}.ts-doc pre{white-space:pre-wrap;font:inherit;font-size:14px;color:var(--mu);max-height:240px;overflow-y:auto;margin:8px 0 0}
 .ts-trampa{position:absolute!important;left:-9999px}
 body.en-consulta .solo-info{display:none!important}

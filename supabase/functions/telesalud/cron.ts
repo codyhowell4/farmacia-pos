@@ -39,7 +39,7 @@ const renovar = async (sub: J, s: J) => {
   if (!ult) return;
   let { data: o } = await db.from('tele_orders').select('*').eq('subscription_id', sub.id).eq('tipo', 'renovacion').eq('estado', 'por_pagar').maybeSingle();
   if (!o) { const t = Number(sub.precio), lista = items.reduce((a, i) => a + Number(i.inventory.price) * i.cantidad, 0), f = lista > t ? t / lista : 1;
-    o = ok(await db.from('tele_orders').insert({ org_id: sub.org_id, consult_id: sub.consult_id, customer_id: sub.customer_id, doctor_id: c!.doctor_id, oferta: c!.oferta, tipo: 'renovacion', package_id: p.id, prescription_id: sub.prescription_id, subscription_id: sub.id, nombre: `${p.nombre} (renovación)`,
+    o = ok(await db.from('tele_orders').insert({ org_id: sub.org_id, consult_id: sub.consult_id, customer_id: sub.customer_id, doctor_id: c!.doctor_id, oferta: p.oferta, tipo: 'renovacion', package_id: p.id, prescription_id: sub.prescription_id, subscription_id: sub.id, nombre: `${p.nombre} (renovación)`,
       renglones: items.map((i) => ({ inventory_id: i.inventory_id, name: i.inventory.name, cantidad: i.cantidad, precio: Math.floor(Number(i.inventory.price) * f * 100) / 100, receta: i.es_receta })), subtotal: t, envio: 0, total: t, cp: ult.cp, direccion: ult.direccion, estado: 'por_pagar' }).select('*').single()); }
   let pi: J | null = null;
   try { pi = await stripe('POST', 'payment_intents', { amount: String(Math.round(Number(o!.total) * 100)), currency: 'mxn', customer: sub.stripe_customer_id, payment_method: sub.stripe_payment_method, 'allowed_payment_method_types[]': 'card', off_session: 'true', confirm: 'true', description: `Farmacia Apolo renovación T-${o!.folio}`, 'metadata[tele_order]': o!.id }, `tele-renov-${sub.id}-${sub.periodo}-${sub.intentos}`); }

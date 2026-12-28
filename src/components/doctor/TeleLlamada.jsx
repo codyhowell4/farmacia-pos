@@ -105,13 +105,14 @@ const TeleLlamada = () => {
   if (error && !d) return <div className="bg-white rounded-xl border p-6"><p className="text-slate-800">{error}</p><Button className="mt-4" onClick={() => navigate('/doctor/telesalud')}>Volver a Telesalud</Button></div>;
   const c = d?.consulta;
   const activa = c?.estado === 'aceptada';
+  const juntos = c?.en_llamada === true; // the server refuses recommendations otherwise
   const pagado = d?.pedidos?.some((p) => p.tipo === 'paquete' && p.estado === 'pagado');
 
   return (
     <div className="space-y-4 pb-24">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-xl font-bold text-slate-900 flex-1 min-w-[200px]">{c ? `${c.paciente.nombre}${c.paciente.edad != null ? `, ${c.paciente.edad} años` : ''}` : 'Consulta'}</h2>
-        {c && activa && <span className={`text-sm font-medium ${c.paciente_conectado ? 'text-emerald-700' : 'text-amber-700'}`}>{c.paciente_conectado ? 'Paciente conectado' : 'El paciente aún no se conecta'}</span>}
+        {c && activa && <span className={`text-sm font-medium ${juntos ? 'text-emerald-700' : 'text-amber-700'}`}>{juntos ? 'Paciente en la videollamada' : c.paciente_conectado ? 'Paciente en línea, aún no entra a la videollamada' : 'El paciente aún no se conecta'}</span>}
       </div>
       {error && <p className="rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm p-3">{error}</p>}
       <div className={`grid gap-4 ${nota ? '' : 'xl:grid-cols-5'}`}>
@@ -131,12 +132,12 @@ const TeleLlamada = () => {
             <section key={rx.id} className="rounded-xl border border-amber-300 bg-amber-50 p-4 flex flex-wrap items-center gap-3"><p className="flex-1 text-sm text-amber-900 min-w-[180px]">La receta {rx.prescription_number} no está firmada. El paciente no la verá hasta que la firmes.</p>
               <SignRecetaButton prescription={rx} customer={rx.customers} onSigned={async () => { await getPrescriptionById(rx.id).catch(() => {}); revisarRecetas(); cargar(); if (!activa) tele('dr_terminada', { consulta: consultaId }).catch(() => {}); }} /></section>
           ))}
-          {c && <Caja icono={FileText} titulo={c.oferta}>
+          {c && <Caja icono={FileText} titulo={`Motivo principal: ${c.oferta}`}>
             <dl className="text-sm space-y-1 text-slate-700">
-              {c.motivo && <div><dt className="inline font-medium">Motivo: </dt><dd className="inline">{c.motivo}</dd></div>}
+              {c.adicionales?.length > 0 && <div className="font-semibold text-slate-900"><dt className="inline">También le interesa: </dt><dd className="inline">{c.adicionales.join(', ')}</dd></div>}
+              {c.motivo && <div><dt className="inline font-medium">En sus palabras: </dt><dd className="inline">{c.motivo}</dd></div>}
               <div><dt className="inline font-medium">Se conecta desde: </dt><dd className="inline">{c.ubicacion}</dd></div>
               {c.tutor && <div className="text-amber-800"><dt className="inline font-medium">Menor de edad. Tutor presente: </dt><dd className="inline">{c.tutor}</dd></div>}
-              {c.respuestas.map((r) => <div key={r.texto} className={r.si ? 'font-semibold text-slate-900' : 'text-slate-500'}>{r.texto} {r.si ? 'Sí' : 'No'}</div>)}
             </dl></Caja>}
           {(d?.pedidos || []).filter((p) => PEDIDO[p.estado]).map((p) => (
             <section key={p.id} aria-live="polite" className="bg-white rounded-xl border border-slate-200 p-4 flex items-center gap-3">
@@ -146,11 +147,11 @@ const TeleLlamada = () => {
           ))}
           {activa && !pagado && <Caja icono={Package} titulo="Recomendar un paquete">
             {!paq ? <p className="text-sm text-slate-500">Cargando…</p> : !paq.paquetes.length ? <p className="text-sm text-slate-500">No hay paquetes activos para este motivo.</p> : (
-              <><p className="text-sm text-slate-600 mb-3">Explica el paquete y su precio. Al tocarlo, el paciente lo ve en su pantalla y decide si paga. Tú nunca ves su tarjeta.</p>
+              <>{!juntos && <p className="text-sm font-medium text-amber-800 mb-3">Podrás recomendar cuando el paciente esté contigo en la videollamada.</p>}<p className="text-sm text-slate-600 mb-3">Explica el paquete y su precio. Al tocarlo, el paciente lo ve en su pantalla y decide si paga. Tú nunca ves su tarjeta.</p>
               <div className="space-y-2">{paq.paquetes.map((p) => (
                 <div key={p.id} className="rounded-lg border border-slate-200 p-3">
-                  <div className="flex items-center gap-3"><p className="flex-1"><b>Paquete {p.nivel}: {p.nombre}</b><span className="block text-sm text-slate-600">{pesos(p.precio)} al mes</span></p>
-                    <Button disabled={!!p.problema || !!ocupado} onClick={() => recomendar(p)}>{ocupado === p.id ? 'Enviando…' : 'Recomendar'}</Button></div>
+                  <div className="flex items-center gap-3"><p className="flex-1">{c.adicionales?.length > 0 && <span className="block text-xs font-semibold text-[#1E2A8A]">{p.oferta}</span>}<b>Paquete {p.nivel}: {p.nombre}</b><span className="block text-sm text-slate-600">{pesos(p.precio)} al mes</span></p>
+                    <Button disabled={!juntos || !!p.problema || !!ocupado} onClick={() => recomendar(p)}>{ocupado === p.id ? 'Enviando…' : 'Recomendar'}</Button></div>
                   <ul className="mt-2 text-sm text-slate-600 list-disc pl-5">{(p.incluye || []).map((x) => <li key={x}>{x}</li>)}</ul>
                   {p.receta_pide.length > 0 && <p className="mt-2 text-sm text-slate-700">En la receta: {p.receta_pide.map((r) => r.producto).join(', ')}</p>}
                   {p.problema && <p className="mt-2 text-sm font-medium text-amber-800">{p.problema}</p>}
@@ -158,9 +159,9 @@ const TeleLlamada = () => {
           </Caja>}
           {activa && paq && <Caja icono={FlaskConical} titulo="Estudios de laboratorio">
             {!verLabs ? <Button variant="outline" onClick={() => setVerLabs(true)}>Elegir estudios</Button> : (
-              <><p className="text-sm text-slate-600 mb-2">Se pagan aparte y se toman en sucursal.</p>
+              <><p className="text-sm text-slate-600 mb-2">Se pagan aparte y se toman en sucursal.{!juntos && ' Podrás enviarlos cuando el paciente esté en la videollamada.'}</p>
               <div className="max-h-56 overflow-y-auto space-y-1">{paq.laboratorios.map((l) => <label key={l.id} className="flex items-center gap-3 text-sm min-h-[40px]"><input type="checkbox" className="w-5 h-5" checked={labs.includes(l.id)} onChange={(e) => setLabs(e.target.checked ? [...labs, l.id] : labs.filter((x) => x !== l.id))} /><span className="flex-1">{l.nombre}</span>{pesos(l.precio)}</label>)}</div>
-              <Button className="mt-3" disabled={!labs.length || !!ocupado} onClick={() => accion('lab', async () => { await tele('dr_recomendar_lab', { consulta: consultaId, estudios: labs }); setLabs([]); setVerLabs(false); toast.success('El paciente ya ve los estudios'); })}>Enviar al paciente</Button></>)}
+              <Button className="mt-3" disabled={!juntos || !labs.length || !!ocupado} onClick={() => accion('lab', async () => { await tele('dr_recomendar_lab', { consulta: consultaId, estudios: labs }); setLabs([]); setVerLabs(false); toast.success('El paciente ya ve los estudios'); })}>Enviar al paciente</Button></>)}
           </Caja>}
         </div>
       </div>

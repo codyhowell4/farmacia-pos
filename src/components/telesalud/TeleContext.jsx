@@ -80,7 +80,7 @@ export const TeleProvider = ({ children }) => {
             <div key={a.id} className="rounded-2xl bg-[#141B5E] text-white shadow-2xl p-5">
               <p className="flex items-center gap-2 text-sm text-white/80"><BellRing className="w-5 h-5 animate-bounce" /> Paciente en espera</p>
               <p className="mt-1 text-lg font-bold">{a.paciente.nombre}{a.paciente.edad != null ? `, ${a.paciente.edad} años` : ''}</p>
-              <p className="text-sm text-white/80">{a.oferta}</p>
+              <p className="text-sm text-white/80">{a.oferta}{a.adicionales?.length > 0 && `. También: ${a.adicionales.join(', ')}`}</p>
               <div className="mt-4 flex gap-2">
                 <Button className="flex-1 h-12 bg-white text-[#141B5E] hover:bg-slate-100 font-bold" disabled={!!aceptando} onClick={() => aceptar(a.id)}>
                   <Video className="w-5 h-5 mr-2" /> {aceptando === a.id ? 'Abriendo…' : 'Aceptar'}
