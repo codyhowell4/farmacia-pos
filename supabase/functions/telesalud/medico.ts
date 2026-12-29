@@ -1,7 +1,7 @@
 // Doctor side: invitation sign-up, online status, alerts, call, packages.
 import { ajustes, correo, correosAdmin, correoValido, conRol, db, edad, enLlamada, exige, Falla, hacerToken, hoyMx, ipDe, J, limite, lunesDe, ok, pase, sala, sha256, stripe, telValido, txt, uuid, Usuario, whatsappListo } from './lib.ts';
 import { articulosPaquete, correoVisita, envioPara, faltaEnReceta, finalizarPago, problemaPaquete, recetasDe, rxValida, vigencia } from './pedidos.ts';
-import { anularPendiente, avisarSeguimiento } from './paciente.ts';
+import { anularPendiente, avisarSeguimiento, filaTomar, filaViva } from './paciente.ts';
 
 const DIAS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 export const horarioValido = (h: J): J => {
@@ -122,7 +122,7 @@ const estado = async (u: Usuario, b: J) => {
   if (!d) return { medico: null };
   if (d.estado === 'aprobado' && d.en_linea && b.latido) await db.from('tele_doctors').update({ last_seen: new Date().toISOString() }).eq('profile_id', u.id);
   const vacio = Promise.resolve({ data: [] as J[] }); const ap = d.estado === 'aprobado';
-  const [al, act, ag, nm, pagos, banco, fir] = await Promise.all([
+  const [al, act, ag, nm, pagos, banco, fir, fila] = await Promise.all([
     ap ? db.from('tele_alerts').select('consult_id,tele_consults!inner(*)').eq('doctor_id', u.id).eq('estado', 'sonando').eq('tele_consults.estado', 'espera') : vacio,
     ap ? db.from('tele_consults').select('*').eq('doctor_id', u.id).eq('estado', 'aceptada').order('aceptada_at', { ascending: false }) : vacio,
     ap ? db.from('tele_consults').select('*').eq('doctor_id', u.id).eq('estado', 'agendada').gte('programada', new Date(Date.now() - 36e5).toISOString()).order('programada').limit(100) : vacio,
@@ -130,9 +130,10 @@ const estado = async (u: Usuario, b: J) => {
     db.from('tele_payout_items').select('tipo,monto').eq('doctor_id', u.id).is('payout_id', null),
     db.from('tele_doctor_bank').select('clabe,banco,titular').eq('profile_id', u.id).maybeSingle(),
     db.from('doctor_efirma').select('cert_serial').eq('profile_id', u.id).maybeSingle(),
+    ap ? filaViva(u.org_id, u.id) : [],
   ]);
   return {
-    ahora: new Date().toISOString(),
+    ahora: new Date().toISOString(), fila,
     medico: { estado: d.estado, en_linea: d.en_linea, solo_tele: d.solo_tele, telefono: d.telefono, alerta_whatsapp: d.alerta_whatsapp, whatsapp_listo: whatsappListo(s),
       pago_consulta: Number(d.pago_consulta ?? s.pago_consulta), comision_pct: s.comisiones_habilitadas ? Number(d.comision_pct ?? s.comision_pct) : 0, efirma: !!fir.data?.cert_serial,
       banco: banco.data ? { banco: banco.data.banco, titular: banco.data.titular, clabe: '•••• ' + banco.data.clabe.slice(-4) } : null },
@@ -253,6 +254,7 @@ export const medico = async (accion: string, req: Request, b: J): Promise<J | nu
   exige(d.estado === 'aprobado', 'Tu cuenta todavía no está aprobada para ver pacientes.', 403);
   switch (accion) {
     case 'dr_linea': ok(await db.from('tele_doctors').update({ en_linea: b.en_linea === true, last_seen: new Date().toISOString() }).eq('profile_id', u.id).select('profile_id').single()); return { en_linea: b.en_linea === true };
+    case 'dr_fila': return await filaTomar(u, uuid(b.fila));
     case 'dr_aceptar': return await aceptar(u, uuid(b.consulta));
     case 'dr_pasar': await db.from('tele_alerts').update({ estado: 'rechazada' }).eq('consult_id', uuid(b.consulta)).eq('doctor_id', u.id).eq('estado', 'sonando');
       await db.from('tele_consults').update({ ultimo_aviso_at: null }).eq('id', uuid(b.consulta)).eq('estado', 'espera'); await db.rpc('tele_tick'); return { ok: true };

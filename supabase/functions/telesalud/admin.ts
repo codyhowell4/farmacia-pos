@@ -1,6 +1,6 @@
 // Admin panel and packers.
 import { ajustes, b64u, conRol, correo, correoValido, db, enlacePaciente, exige, Falla, fechaLarga, hoyMx, J, lunesDe, ok, secretos, sha256, sumaDias, txt, uuid } from './lib.ts';
-import { avisarCita, cancelar, fijarHora, horarios } from './paciente.ts';
+import { avisarCita, cancelar, fijarHora, horarios, filaViva } from './paciente.ts';
 import { articulosPaquete, cancelarSuscripcion, problemaPaquete, reembolsar, sinReembolso } from './pedidos.ts';
 
 const P = 'https://app.apolofarmacia.com.mx';
@@ -101,6 +101,7 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
       const l = ok(cs) as J[]; // a booking made from this contact, or later by the same person
       const pidio = (x: J) => l.some((c) => c.lead_id === x.id || ((c.telefono === x.telefono || (x.email && c.email === x.email)) && c.created_at >= x.created_at));
       return { consultas: l.map((c) => ({ ...c, paciente: c.customers?.full_name, medico: c.profiles?.full_name, customers: undefined, profiles: undefined })), contactos: (ok(ls) as J[]).map((x) => ({ ...x, inicio_consulta: pidio(x) })), facturas: ok(fa), mensajes_nuevos: ms.count || 0 }; }
+    case 'ad_fila': return { ahora: new Date().toISOString(), fila: await filaViva(u.org_id) };
     case 'ad_embudo': { const dias = b.dias ? num(b.dias, 1, 365, 'Revisa el periodo') : 0; return { filas: ok(await db.rpc('tele_embudo', { p_org: u.org_id, p_desde: dias ? new Date(Date.now() - dias * 864e5).toISOString() : null })) }; }
     case 'ad_pagina': { // steps and taps on /consulta; whole days in Mexico City time
       const f = (v: unknown) => { exige(/^\d{4}-\d{2}-\d{2}$/.test(String(v)), 'Revisa las fechas'); return String(v); }; const desde = f(b.desde), hasta = f(b.hasta); exige(desde <= hasta, 'La fecha inicial debe ser antes de la final');

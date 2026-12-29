@@ -79,7 +79,7 @@ const CitaAgenda = ({ c }) => (
 );
 
 const DoctorTelesalud = () => {
-  const { estado, actualizar } = useTele();
+  const { estado, actualizar, tomar, tomando } = useTele();
   const [cambiando, setCambiando] = useState(false);
   if (!estado) return <p className="text-slate-500">Cargando…</p>;
   const m = estado.medico;
@@ -110,6 +110,13 @@ const DoctorTelesalud = () => {
           <div className="flex-1 min-w-[200px]"><p className="font-bold text-lg">{m.en_linea ? 'Estás en línea' : 'Estás fuera de línea'}</p>
             <p className="text-sm text-slate-600">{m.en_linea ? 'Mantén esta página abierta. Sonará cuando llegue un paciente.' : 'Actívalo para recibir pacientes.'}</p></div>
           <Switch aria-label="En línea" checked={m.en_linea} disabled={cambiando} onCheckedChange={linea} />
+        </Tarjeta>
+      )}
+      {m.estado === 'aprobado' && (
+        <Tarjeta><h3 className="font-semibold mb-2">En la fila ahora{estado.fila?.length > 0 && ` (${estado.fila.length})`}</h3>
+          {!estado.fila?.length ? <p className="text-sm text-slate-500">Nadie está esperando.</p> : <ul className="divide-y divide-slate-100 text-sm">{estado.fila.map((f) => (
+            <li key={f.id} className="py-3 flex flex-wrap items-center gap-3"><span className="flex-1 min-w-[180px]"><b className="text-slate-900">{f.nombre || 'Sin nombre'}{f.es_prueba && ' (Prueba)'}</b><span className="block text-slate-600">{f.motivo || 'Motivo sin indicar'} · Entró {fechaHora(f.desde)}</span></span>
+              {f.tomada ? <span className="font-medium text-[#1E2A8A]">Está llenando sus datos</span> : <Button disabled={!!tomando} onClick={() => tomar(f.id)}>Atender</Button>}</li>))}</ul>}
         </Tarjeta>
       )}
       <Tabs defaultValue="agenda">

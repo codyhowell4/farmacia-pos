@@ -47,6 +47,15 @@ const Cita = ({ c, cargar }) => {
 };
 const Prueba = ({ x, id, luego }) => <label className="flex items-center gap-1.5 text-xs text-slate-500 whitespace-nowrap"><input type="checkbox" checked={!!x.es_prueba} onChange={(e) => hacer('ad_prueba', { ...id, es_prueba: e.target.checked }, e.target.checked ? 'Marcado como prueba' : 'Vuelve a contar', luego)} />Prueba</label>;
 
+// Live queue of «Ver doctor ahora»: one tap, no data. Leaves by itself when the visitor goes or after 3 minutes.
+const FilaAhora = () => {
+  const [d, setD] = useState(null); const [falla, setFalla] = useState(false);
+  useEffect(() => { let vivo = true; const pedir = () => tele('ad_fila').then((r) => { if (vivo) { setD(r); setFalla(false); } }).catch(() => vivo && setFalla(true)); pedir(); const t = setInterval(pedir, 5000); return () => { vivo = false; clearInterval(t); }; }, []);
+  const f = d?.fila || [];
+  return <Caja titulo={`En la fila ahora${f.length ? ` (${f.length})` : ''}`}>{!d ? <Vacio>{falla ? 'No pudimos cargar la fila. Reintentando…' : 'Cargando…'}</Vacio> : !f.length ? <Vacio>Nadie está esperando en este momento. Los totales están en Embudo.</Vacio>
+    : <ul className="divide-y divide-slate-100 text-sm">{f.map((x) => { const s = Math.max(0, Math.round((Date.parse(d.ahora) - Date.parse(x.desde)) / 1000)); return <li key={x.id} className="py-3 flex flex-wrap items-center gap-x-6 gap-y-1"><span className="min-w-[160px] flex-1"><b className="text-slate-900">{x.nombre || 'Sin nombre'}</b>{x.es_prueba && <span className="ml-2 rounded-full bg-slate-200 px-2 py-0.5 text-xs text-slate-700">Prueba</span>}<span className="block text-slate-600">{x.motivo || 'Motivo sin indicar'}{x.anuncio ? ` · Anuncio: ${x.anuncio}` : ''}</span></span><span className="text-slate-600">Tocó «Ver doctor ahora»<span className="block text-xs text-slate-500">{fechaHora(x.desde)}</span></span><b className="tabular-nums text-[#1E2A8A]">{x.tomada ? `Con ${x.medico || 'un doctor'}` : `Espera ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`}</b></li>; })}</ul>}</Caja>;
+};
+
 // Left name and phone on /consulta and never picked a time: the pharmacy calls them. One row per phone, tests out.
 // Those who asked for a consultation now carry a mark and go first, in order of arrival.
 const PorLlamar = ({ contactos, cargar }) => {
@@ -66,6 +75,7 @@ const Consultas = () => {
   if (!d) return <Vacio>Cargando…</Vacio>;
   const activos = [...(m?.medicos || []).filter((x) => x.estado === 'aprobado'), ...(m?.otros || []).filter((x) => x.activo)];
   return <div className="space-y-4">
+    <FilaAhora />
     <PorLlamar contactos={d.contactos} cargar={cargar} />
     <Embudo version={version} />
     <Caja titulo="Consultas">{!d.consultas.length ? <Vacio>Todavía no hay consultas.</Vacio> : <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="text-left text-slate-500"><tr>{['Paciente', 'Motivo', 'Estado', 'Médico', 'Fecha', ''].map((h) => <th key={h} className="py-2 pr-4 font-medium">{h}</th>)}</tr></thead>

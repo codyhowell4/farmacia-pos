@@ -40,7 +40,7 @@
   // Started vs finished: "finished" only means it looks complete. The value never leaves the page.
   var completo = function (x) {
     var v = String(x.value || '').trim(); if (x.type === 'checkbox') return x.checked; if (!v || (x.validity && !x.validity.valid)) return false;
-    if (x.name === 'nombre' && paso === 'contacto') return v.length >= 2; return x.name === 'nombre' || x.name === 'firma' || x.name === 'tutor_nombre' ? /\S+\s+\S+/.test(v) : x.name === 'telefono' ? v.replace(/\D/g, '').length >= 10 : x.name === 'email' ? /^\S+@\S+\.\S+$/.test(v) : true;
+    if (x.name === 'nombre' && paso !== 'datos') return v.length >= 2; return x.name === 'nombre' || x.name === 'firma' || x.name === 'tutor_nombre' ? /\S+\s+\S+/.test(v) : x.name === 'telefono' ? v.replace(/\D/g, '').length >= 10 : x.name === 'email' ? /^\S+@\S+\.\S+$/.test(v) : true;
   };
   var campo = function (e) {
     var x = e.target; if (!x || !x.name || !x.closest || !x.closest('#telesalud') || x.name === 'sitio_web') return;
@@ -67,7 +67,7 @@
 
   window.ApoloMide = {
     iniciar: function (o) {
-      if (rechazo() || !C) return; info = o; sesion(); activo = true; if (!window.APOLO_VISITA) { mide('vista', o.enlace ? 'enlace' : 'inicio'); enviar(); } // the page's first inline script already sent it
+      if (rechazo() || !C) return; info = o; sesion(); activo = true; if (!window.APOLO_VISITA) { mide('vista', o.enlace ? 'enlace' : 'botones'); enviar(); } // the page's first inline script already sent it
       var fin = function () { setTimeout(function () { var n = performance.getEntriesByType && performance.getEntriesByType('navigation')[0]; if (n) mide('carga', 'pagina', n.loadEventEnd); }, 0); };
       if (document.readyState === 'complete') fin(); else window.addEventListener('load', fin);
     },

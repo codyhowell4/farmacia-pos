@@ -197,12 +197,12 @@ do $$ declare v timestamptz; r1 uuid; r2 uuid; begin
 end $$;
 -- own tracking
 do $$ declare a uuid := gen_random_uuid(); b uuid := gen_random_uuid(); c uuid := gen_random_uuid(); o uuid := pg_temp.id('org'); j jsonb; f text; begin
-  perform tele_registrar_eventos(o, 'k', a, 'zz_camp', 'x', false, '[{"t":"vista","e":"inicio"},{"t":"paso","e":"horario"},{"t":"toque","e":"dia_2","p":"horario"},{"t":"error","e":"js:navigation_performance_logger_android:1"}]');
+  perform tele_registrar_eventos(o, 'k', a, 'zz_camp', 'x', false, '[{"t":"vista","e":"botones"},{"t":"paso","e":"horario"},{"t":"toque","e":"dia_2","p":"horario"},{"t":"error","e":"js:navigation_performance_logger_android:1"}]');
   perform tele_registrar_eventos(o, 'k', b, 'zz_camp', 'x', true, '[{"t":"vista","e":"pagina"},{"t":"logro","e":"datos"}]');
   perform tele_registrar_eventos(o, 'k', c, 'zz_camp', 'x', false, '[{"t":"vista","e":"pagina"},{"t":"toque","e":"cookies_rechazar"}]');
   perform tele_registrar_eventos(o, 'k', c, 'zz_camp', 'x', false, '[{"t":"toque","e":"dia_2"}]');
   insert into t_res (prueba, ok) select 'rechazar: borra lo enviado y no guarda más', count(*) = 1 and bool_and(elemento = 'cookies_rechazar' and campana is null) from tele_eventos where sesion = c;
-  perform tele_registrar_eventos(o, 'k', gen_random_uuid(), 'zz_camp', null, false, '[{"t":"vista","e":"inicio"}]', '{"dispositivo":"movil","navegador":"instagram","referente":"l.instagram.com","visita":"nueva"}');
+  perform tele_registrar_eventos(o, 'k', gen_random_uuid(), 'zz_camp', null, false, '[{"t":"vista","e":"botones"}]', '{"dispositivo":"movil","navegador":"instagram","referente":"l.instagram.com","visita":"nueva"}');
   perform tele_registrar_eventos(o, 'k', gen_random_uuid(), 'zz_camp', null, false, '[{"t":"vista","e":"pagina"},{"t":"paso","e":"horario"},{"t":"paso","e":"contacto"}]');
   insert into tele_leads (org_id, nombre, telefono, origen, es_prueba) values (o, 'Prueba', '56', '{"utm_campaign":"zz_camp"}', true);
   insert into tele_leads (id, org_id, nombre, telefono, email, origen) values (b, o, 'Prueba', '55', 'r1@prueba.invalid', '{"utm_campaign":"zz_camp","dispositivo":"movil"}');
@@ -212,6 +212,13 @@ do $$ declare a uuid := gen_random_uuid(); b uuid := gen_random_uuid(); c uuid :
   update tele_leads set quiere_ahora_at = now() where id = b;
   j := tele_embudo_completo(o, now() - interval '1 hour', now() + interval '1 hour', 'zz_camp');
   insert into t_res (prueba, ok) values ('embudo: cuántos pidieron consulta ahora', j->'eleccion' = '{"ahora":1,"despues":0}' and (select toco_ahora from tele_embudo(o) where campana = 'zz_camp') = 1);
+  insert into tele_fila (id, org_id, campana, estado, visto_at, nombre_at, sin_medir, es_prueba) values
+    (gen_random_uuid(), o, 'zz_camp', 'esperando', now(), now(), false, false), (gen_random_uuid(), o, 'zz_camp', 'esperando', now() - interval '1 minute', null, false, false), (gen_random_uuid(), o, 'zz_camp', 'salio', now(), null, false, false),
+    (gen_random_uuid(), o, 'zz_camp', 'agotada', now(), null, false, false), (gen_random_uuid(), o, 'zz_camp', 'datos', now(), null, false, false), (gen_random_uuid(), o, 'zz_camp', 'tomada', now(), null, false, false),
+    (gen_random_uuid(), o, 'zz_camp', 'datos', now(), null, true, false), (gen_random_uuid(), o, 'zz_camp', 'datos', now(), null, false, true);
+  j := tele_embudo_completo(o, now() - interval '1 hour', now() + interval '1 hour', 'zz_camp');
+  insert into t_res (prueba, ok) values ('embudo: la fila, sin pruebas ni rechazos', j->'fila' = '{"entraron":6,"nombre":1,"tomadas":1,"tres":2,"datos":1,"esperando":1,"salieron":2}');
+  insert into t_res (prueba, ok) select 'fila: público y cuentas sin acceso a la tabla', bool_and(not has_table_privilege(r, 'public.tele_fila', p)) and (select relrowsecurity from pg_class where oid = 'public.tele_fila'::regclass) from unnest(array['anon','authenticated']) r, unnest(array['select','insert','update','delete']) p;
   j := tele_embudo_completo(o, now() - interval '1 hour', now() + interval '1 hour', 'zz_camp', 'movil');
   insert into t_res (prueba, ok) select 'embudo: filtro por dispositivo', sum((x->>'n')::int) filter (where x->>'paso' = '1') = 1 from jsonb_array_elements(j->'detalle') x;
   insert into rate_limit_events (bucket, key) select 'tele-evento', 'lleno' from generate_series(1, 300);

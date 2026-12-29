@@ -67,6 +67,58 @@ const evento = async (req: Request, b: J) => {
   return { ok: true };
 };
 
+// ── Anonymous queue: «Ver doctor ahora» ──────────────────────
+// One tap = one entry, whether or not a doctor is connected. The tab reports every 5 s; without news for 45 s
+// it left. After 3 minutes it leaves the queue and the page asks for name and phone.
+const ESPERA_FILA = 180, VISTO_FILA = 45;
+const haceSeg = (n: number) => new Date(Date.now() - n * 1000).toISOString();
+const filaEntrar = async (req: Request, b: J) => {
+  const ua = req.headers.get('user-agent') || ''; if (BOTS.test(ua)) return { estado: 'esperando', segundos: 0 };
+  const id = uuid(b.fila); if ((await db.from('tele_fila').select('id').eq('id', id).maybeSingle()).data) return await filaEstado(b); // the answer got lost and they sent it again
+  await limite('tele-fila', ipDe(req), 60, 15); // mobile carriers share one address between many people
+  const s = await ajustes(), nombre = txt(b.nombre, 120) || null;
+  const { data: of } = b.oferta ? await db.from('tele_offers').select('slug').eq('slug', txt(b.oferta, 30)).maybeSingle() : { data: null };
+  ok(await db.from('tele_fila').upsert({ id, org_id: s.org_id, oferta: of?.slug || null, campana: b.sin_medir === true ? null : etiqueta(b.campana) || null, dispositivo: b.sin_medir === true ? null : dispositivoDe(ua),
+    nombre, nombre_at: nombre ? new Date().toISOString() : null, sin_medir: b.sin_medir === true, es_prueba: b.prueba === true }, { onConflict: 'id', ignoreDuplicates: true }).select('id'));
+  return { estado: 'esperando', segundos: 0 };
+};
+const filaEstado = async (b: J) => {
+  const id = uuid(b.fila); const lee = async () => (await db.from('tele_fila').select('estado,created_at,doctor_id').eq('id', id).maybeSingle()).data;
+  let f = await lee(); exige(f, 'Ya no estás en la fila.', 404, 'FILA');
+  const segundos = Math.floor((Date.now() - Date.parse(f!.created_at)) / 1000), ya = new Date().toISOString();
+  if (['esperando', 'salio'].includes(f!.estado)) {
+    ok(await db.from('tele_fila').update(segundos >= ESPERA_FILA ? { estado: 'agotada', agotada_at: ya, visto_at: ya } : { estado: 'esperando', salio_at: null, visto_at: ya }).eq('id', id).in('estado', ['esperando', 'salio']).select('id'));
+    f = await lee(); // a doctor may have taken it in that same second
+  } else if (f!.estado === 'tomada') await db.from('tele_fila').update({ visto_at: ya, salio_at: null }).eq('id', id);
+  return { estado: f!.estado, segundos, medico: f!.estado === 'tomada' ? await medicoPublico(f!.doctor_id) : undefined };
+};
+const filaNombre = async (b: J) => {
+  const nombre = txt(b.nombre, 120); exige(nombre.length >= 2, 'Escribe tu nombre');
+  exige((ok(await db.from('tele_fila').update({ nombre, nombre_at: new Date().toISOString() }).eq('id', uuid(b.fila)).in('estado', ['esperando', 'salio', 'tomada']).select('id')) as J[]).length, 'Ya no estás en la fila.', 404, 'FILA');
+  return { ok: true };
+};
+const filaSalir = async (b: J) => {
+  const id = uuid(b.fila), ya = new Date().toISOString();
+  await db.from('tele_fila').update({ estado: 'salio', salio_at: ya }).eq('id', id).eq('estado', 'esperando');
+  await db.from('tele_fila').update({ salio_at: ya }).eq('id', id).eq('estado', 'tomada');
+  return { ok: true };
+};
+// Who is there right now. With a doctor: the ones waiting plus the ones that doctor took. Without: all (admin).
+export const filaViva = async (org: string, medico?: string) => {
+  const [fs, of] = await Promise.all([
+    db.from('tele_fila').select('id,created_at,estado,oferta,campana,nombre,es_prueba,doctor_id,profiles(full_name)').eq('org_id', org).in('estado', ['esperando', 'tomada']).is('salio_at', null).gte('visto_at', haceSeg(VISTO_FILA)).order('created_at').limit(100),
+    db.from('tele_offers').select('slug,nombre')]);
+  return (ok(fs) as J[]).filter((f) => f.estado === 'esperando' ? Date.now() - Date.parse(f.created_at) < (ESPERA_FILA + 10) * 1000 : !medico || f.doctor_id === medico)
+    .map((f) => ({ id: f.id, desde: f.created_at, nombre: f.nombre, motivo: (ok(of) as J[]).find((o) => o.slug === f.oferta)?.nombre || null, anuncio: medico ? undefined : f.campana, tomada: f.estado === 'tomada', medico: medico ? undefined : f.profiles?.full_name || null, es_prueba: f.es_prueba }));
+};
+export const filaTomar = async (u: { id: string; org_id: string }, id: string) => {
+  exige(!(await db.from('tele_consults').select('id').eq('doctor_id', u.id).eq('estado', 'aceptada').gte('aceptada_at', haceSeg(5400)).limit(1).maybeSingle()).data, 'Termina tu consulta actual antes de tomar otra.', 409);
+  exige(!(await db.from('tele_fila').select('id').eq('doctor_id', u.id).eq('estado', 'tomada').neq('id', id).is('salio_at', null).gte('visto_at', haceSeg(VISTO_FILA)).limit(1).maybeSingle()).data, 'Ya tomaste a otro paciente que está llenando sus datos.', 409);
+  const { data } = await db.from('tele_fila').update({ estado: 'tomada', doctor_id: u.id, tomada_at: new Date().toISOString() }).eq('id', id).eq('org_id', u.org_id).eq('estado', 'esperando').gte('visto_at', haceSeg(VISTO_FILA)).gte('created_at', haceSeg(ESPERA_FILA + 10)).select('id').maybeSingle();
+  exige(data, 'Este paciente ya no está en la fila.', 409);
+  return { ok: true };
+};
+
 const guardarLead = async (req: Request, s: J, b: J, x: J) => {
   const o: J = {}; if (b.sin_medir !== true) { // cookies rejected: no campaign and no device on the record
     for (const k of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content']) if (b.origen?.[k]) o[k] = txt(b.origen[k], 80);
@@ -91,7 +143,9 @@ const reservar = async (req: Request, b: J) => {
   const s = await ajustes(); exige(s.activo, 'La consulta por video no está disponible en este momento.', 503);
   const of = ok(await db.from('tele_offers').select('slug').eq('slug', txt(b.oferta, 30)).eq('activo', true).maybeSingle().then((r) => ({ ...r, data: r.data || {} }))) as J; exige(of.slug, 'Elige el motivo de tu consulta');
   const cuando = b.ahora === true ? null : new Date(String(b.inicio)); exige(!cuando || !Number.isNaN(cuando.getTime()), 'Elige un horario');
-  if (!cuando && !(await medicoEnLinea())) { // the doctor left meanwhile: no waiting room, the pharmacy calls
+  // Taken from the queue: that doctor is waiting for them.
+  const tomada = b.fila ? (await db.from('tele_fila').select('id').eq('id', uuid(b.fila)).eq('estado', 'tomada').maybeSingle()).data : null;
+  if (!cuando && !tomada && !(await medicoEnLinea())) { // the doctor left meanwhile: no waiting room, the pharmacy calls
     if (dejo && !dejo.quiere_ahora_at) {
       ok(await db.from('tele_leads').update({ quiere_ahora_at: new Date().toISOString() }).eq('id', dejo.id).select('id'));
     }
@@ -111,6 +165,7 @@ const reservar = async (req: Request, b: J) => {
       if (/HORARIO_OCUPADO/.test(error.message)) throw new Falla('Ese horario se acaba de ocupar. Elige otro.', 409, 'HORARIO'); throw error;
     }
   }
+  if (tomada) ok(await db.from('tele_fila').update({ consult_id: id, lead_id: lead }).eq('id', tomada.id).select('id'));
   const n = ok(await db.from('tele_consults').select('*').eq('id', id).single()) as J;
   await Promise.all([cuando ? avisarCita(id, 'nueva') : anotaCorreo(id, 'correo_paciente', await correo(email, 'Completa tus datos para ver al médico', { titulo: `Hola, ${nombrePila(nombre)}`, parrafos: ['Recibimos tu solicitud. Para entrar a tu consulta por video completa los datos del paciente desde este enlace privado.'], boton: ['Completar mis datos', await enlacePaciente(id, 'datos')] })), avisarAdmins(n)]);
   return { t: token, estado: n.estado, programada: n.programada };
@@ -118,7 +173,7 @@ const reservar = async (req: Request, b: J) => {
 
 const correoLead = async (s: J, x: { nombre: string; telefono: string; email: string | null; campana: string; ahora: boolean }) => await correo(await correosAdmin(s), x.ahora ? 'Alguien quiere consulta por video ahora' : 'Nueva persona interesada en consulta por video', {
   titulo: x.ahora ? 'Hay que llamar a alguien que quiere consulta ahora' : 'Alguien dejó sus datos',
-  parrafos: [x.ahora ? 'Tocó «Entrar a consulta ahora» y no hay un médico conectado. Le dijimos que le vamos a llamar.' : 'Todavía no hay médicos aprobados en telesalud, así que hay que contactarle.', [x.nombre, telVisible(x.telefono), x.email].filter(Boolean).join(' · '), ...(x.campana ? [`Anuncio: ${x.campana}`] : [])],
+  parrafos: [x.ahora ? 'Tocó «Ver doctor ahora» y no hubo un doctor disponible. Le dijimos que le vamos a contactar.' : 'Todavía no hay médicos aprobados en telesalud, así que hay que contactarle.', [x.nombre, telVisible(x.telefono), x.email].filter(Boolean).join(' · '), ...(x.campana ? [`Anuncio: ${x.campana}`] : [])],
   boton: ['Abrir Telesalud', 'https://app.apolofarmacia.com.mx/admin/telesalud'], pie: 'Aviso interno.' });
 // First step of /consulta: name and phone, saved at once so the pharmacy can call.
 const lead = async (req: Request, b: J) => {
@@ -130,7 +185,11 @@ const lead = async (req: Request, b: J) => {
   // Sent again (lost answer) or corrected from the next step: same row.
   const id = b.intento ? uuid(b.intento) : crypto.randomUUID();
   const { count } = await db.from('tele_doctors').select('profile_id', { count: 'exact', head: true }).eq('estado', 'aprobado');
-  const fila = !s.activo || !(await medicoEnLinea()); // nobody to connect them with: they get a call
+  // From the queue: with a doctor who took them, or after three minutes without one (they get a call).
+  const enFila = b.fila ? (await db.from('tele_fila').select('id,estado').eq('id', uuid(b.fila)).maybeSingle()).data : null;
+  const fila = enFila ? enFila.estado !== 'tomada' : !s.activo || !(await medicoEnLinea());
+  const enlaza = async () => { if (!enFila) return; const t = new Date().toISOString(); ok(await db.from('tele_fila').update({ lead_id: id }).eq('id', enFila.id).select('id'));
+    if (fila) { await db.from('tele_fila').update({ agotada_at: t }).eq('id', enFila.id).is('agotada_at', null); ok(await db.from('tele_fila').update({ estado: 'datos', datos_at: t }).eq('id', enFila.id).neq('estado', 'tomada').select('id')); } };
   const ahora = b.ahora === true ? { quiere_ahora_at: new Date().toISOString() } : {};
   // A person waiting right now: tell the admins once. Tests send nothing.
   const avisa = () => correoLead(s, { nombre, telefono, email, campana: b.sin_medir === true ? '' : txt(b.origen?.utm_campaign, 80), ahora: b.ahora === true });
@@ -138,11 +197,13 @@ const lead = async (req: Request, b: J) => {
   if (previo) {
     const { data: usado } = await db.from('tele_consults').select('id').eq('lead_id', id).limit(1).maybeSingle();
     if (!usado) ok(await db.from('tele_leads').update({ nombre, telefono, ...(previo.quiere_ahora_at ? {} : ahora) }).eq('id', id).select('id'));
+    await enlaza();
     if (!usado && fila && b.ahora === true && !previo.quiere_ahora_at && !previo.es_prueba) await avisa();
     return { lead: id, fila };
   }
   const { data: av } = b.acepta === true ? await db.from('consent_texts').select('version').eq('type', 'privacidad').eq('active', true).maybeSingle() : { data: null };
   const l = { id: await guardarLead(req, s, b, { id, nombre, telefono, email, ...ahora, ...(b.acepta === true ? { acepto_at: new Date().toISOString(), aviso_version: av?.version || null } : {}) }) };
+  await enlaza();
   if (b.prueba !== true && (b.ahora === true ? fila : !s.activo || (!count && !s.modo_sin_medico))) await avisa();
   return { lead: l.id, fila };
 };
@@ -268,11 +329,16 @@ const verMedico = async (a: Alcance) => {
   exige(!(c.estado === 'agendada' && c.por_confirmar), 'La farmacia te contactará para confirmar tu cita. Todavía no hay videollamada.', 409);
   exige(!c.datos_pendientes, 'Primero completa los datos del paciente.', 409, 'DATOS');
   if (!c.toco_ahora_at && c.estado !== 'agendada') await db.from('tele_consults').update({ toco_ahora_at: new Date().toISOString() }).eq('id', c.id).is('toco_ahora_at', null);
-  if (await sinMedico(c) && !(await medicoEnLinea())) return { estado: c.estado, elige_hora: true }; // no waiting room: nobody would answer
+  const { data: tomo } = await db.from('tele_fila').select('doctor_id').eq('consult_id', c.id).eq('estado', 'tomada').limit(1).maybeSingle(); // the doctor who took them from the queue
+  if (!tomo && await sinMedico(c) && !(await medicoEnLinea())) return { estado: c.estado, elige_hora: true }; // no waiting room: nobody would answer
   if (c.estado === 'agendada') exige(Date.parse(c.programada) - Date.now() < 10 * 60000, 'Podrás entrar 10 minutos antes de tu cita.', 409);
   await db.from('tele_alerts').delete().eq('consult_id', c.id);
   const ya = new Date().toISOString();
   ok(await db.from('tele_consults').update({ estado: 'espera', en_cola_desde: ya, ultimo_aviso_at: null, paciente_visto_at: ya, aviso_admin_pendiente: false, aviso_admin_at: null }).eq('id', c.id).eq('estado', c.estado).select('id').single());
+  if (tomo) { // that doctor rings first; if they do not answer, the next one as always
+    ok(await db.from('tele_alerts').insert({ consult_id: c.id, doctor_id: tomo.doctor_id }).select('id'));
+    await db.from('tele_consults').update({ ultimo_aviso_at: ya }).eq('id', c.id).eq('estado', 'espera');
+  }
   await db.rpc('tele_tick'); // first doctor rings now, not at the next cron turn
   return { estado: 'espera' };
 };
@@ -457,6 +523,10 @@ export const paciente = async (accion: string, req: Request, b: J): Promise<J | 
     case 'evento': return await evento(req, b);
     case 'reservar': return await reservar(req, b);
     case 'lead': return await lead(req, b);
+    case 'fila_entrar': return await filaEntrar(req, b);
+    case 'fila_estado': return await filaEstado(b);
+    case 'fila_nombre': return await filaNombre(b);
+    case 'fila_salir': return await filaSalir(b);
     case 'iniciar': return await iniciar(req, b);
     case 'vincular': {
       const u = await usuario(req); exige(u, 'Entra a tu cuenta primero.', 401);

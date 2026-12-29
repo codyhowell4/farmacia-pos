@@ -55,16 +55,14 @@
 .ts-reserva .ts-horas{grid-template-columns:repeat(3,1fr);max-height:none;overflow:visible;margin:0;padding:0}.ts-reserva .ts-horas button{padding:8px 4px;color:var(--az)}
 .ts-cita-elegida{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#EEF1FC;border-radius:14px;padding:12px 16px}.ts-cita-elegida b{color:var(--az);font-size:17px;display:block}.ts-cita-elegida span{color:var(--mu);font-size:15px}
 /* First screen: name and phone */
-.ts-primero.ts-primero{gap:12px}.ts-lema{font-size:16px;color:var(--mu)}.ts-primero .ts-nota{font-size:14px;line-height:1.45}.ts-primero .ts-nota a{display:inline!important;min-height:0!important;padding:0!important;font-size:inherit!important;color:var(--az);font-weight:700}
+.ts-primero.ts-primero{display:grid;gap:14px}.ts-lema{font-size:16px;color:var(--mu)}.ts-primero .ts-nota{font-size:14px;line-height:1.45}.ts-nota a[href='/aviso-de-privacidad']{display:inline!important;min-height:0!important;padding:0!important;font-size:inherit!important;color:var(--az);font-weight:700}
 /* phones: button and acceptance line above the cookie notice, also inside the Facebook and Instagram apps */
-@media(max-width:899px){body:not(.en-consulta) .tc-hero{padding-top:10px!important}body:not(.en-consulta) .tc-hero>div{gap:10px}.tc-hero .tc-form:has(.ts-primero){padding:14px 16px}.ts-primero.ts-primero{gap:9px}.ts-primero .ts-campo{gap:3px}.ts-primero .ts-campo input{min-height:48px;padding:8px 14px}.ts-primero .ts-btn{min-height:46px;padding:8px 16px}.ts-primero .ts-btn.ts-enorme{min-height:54px}.ts-primero .ts-nota{font-size:13.5px!important}body:has(.ts-primero) .ck-banner{padding:9px 12px!important}}
-@media(max-width:899px) and (max-height:720px){.ts-lema{display:none}}
-@media(max-width:899px) and (max-height:620px){.ts-primero.ts-primero{gap:7px}.ts-primero .ts-campo input{min-height:44px}.ts-primero .ts-btn.ts-enorme{min-height:50px}.tc-hero .tc-form:has(.ts-primero){padding:10px 14px}}
-@media(max-width:899px) and (max-height:440px){body:has(.ts-primero input:focus) .ck-banner{display:none}} /* keyboard open */
+@media(max-width:899px){body:not(.en-consulta) .tc-hero{padding-top:10px!important}body:not(.en-consulta) .tc-hero>div{gap:10px}.tc-hero .tc-form:has(.ts-primero){padding:16px}.ts-primero .ts-nota{font-size:13.5px!important}body:has(.ts-primero) .ck-banner{padding:9px 12px!important}}
+.ts-fila{display:grid;gap:12px;text-align:center}.ts-fila form{display:grid;gap:10px;text-align:left;border-top:1px solid var(--li);border-bottom:1px solid var(--li);padding:14px 0}
 /* Booking steps */
 .ts-paso{color:var(--az);font-weight:800;font-size:15px}
 .ts-motivos{display:grid;gap:10px}.ts-motivos button{text-align:left;border:1.5px solid #B9C2DB;background:#fff;border-radius:16px;padding:16px 18px;font:inherit;color:var(--tx);cursor:pointer;min-height:64px}.ts-motivos b{display:block;font-size:17px}.ts-motivos span{color:var(--mu);font-size:15px}.ts-motivos button:hover{border-color:var(--az);background:#EEF1FC}
-.ts-btn.ts-enorme{min-height:68px;font-size:20px}.ts-extras{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:4px 16px;border-top:1px solid var(--li);padding-top:10px}.ts-extras .ts-check{font-size:17px;min-height:48px;align-items:center}
+.ts-btn.ts-enorme{min-height:72px;font-size:21px}.ts-extras{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:4px 16px;border-top:1px solid var(--li);padding-top:10px}.ts-extras .ts-check{font-size:17px;min-height:48px;align-items:center}
 .ts-doc{border:1px solid var(--li);border-radius:14px;padding:12px 14px}.ts-doc pre{white-space:pre-wrap;font:inherit;font-size:14px;color:var(--mu);max-height:240px;overflow-y:auto;margin:8px 0 0}
 .ts-prueba{margin:0;color:#fff;background:#8C1D1D;border-radius:10px;padding:8px 12px;font-weight:700;font-size:14px}
 .ts-trampa{position:absolute!important;left:-9999px}
@@ -86,3 +84,5 @@ body.en-consulta .tc-hero>div{display:block}body.en-consulta .tc-hero .tc-form{b
 @media(max-width:480px){.ts-tarjeta{padding:18px}.ts-fila{flex-direction:column}}
 @media(prefers-reduced-motion:reduce){.ts-hoja{animation:none}}
 body:has(.ts-hoja:not([hidden])) .ck-banner{display:none}
+@media(max-width:350px){.ts-btn.ts-enorme{font-size:19px;padding:10px;min-height:64px}.ts-lema{font-size:15px}.ts-primero.ts-primero{gap:10px}.tc-hero .tc-form:has(.ts-primero){padding:12px 14px}}
+.ts h2[tabindex]:focus,.ts h2:focus{outline:none}
