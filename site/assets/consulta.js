@@ -87,7 +87,7 @@
     }
     if (D.oferta && !cual(D.oferta)) D.oferta = '';
     if (!D.inicio.activo || !D.inicio.horarios.length && D.inicio.con_cita) return sinHorarios();
-    if (!D.inicio.con_cita) c.insertAdjacentHTML('afterend', '<button type="button" class="ts-btn ts-claro" data-ahora data-ev="ver_medico_ahora">Ver a un médico ahora</button>'); // only with doctors attending
+    if (D.inicio.medico_en_linea) c.insertAdjacentHTML('afterend', '<button type="button" class="ts-btn ts-claro" data-ahora data-ev="ver_medico_ahora">Ver a un médico ahora</button>'); // only with a doctor connected
     pintaHoras(aviso); M.carga('horarios', t0); M.paso('horario'); // how long they waited after sending the contact
   }
   function sinHorarios() {
@@ -103,10 +103,10 @@
     })();
   }
 
-  // Asked for a consultation now and no doctor is attending: a real queue, the pharmacy calls them.
+  // Asked for a consultation now and no doctor is connected: say it at once. No waiting room and no health questions, the pharmacy calls them.
   function pasoFila() {
-    pantalla('<div class="ts-tarjeta"><h2>Ya estás en la fila</h2><p>' + (D.datos.nombre ? 'Gracias, ' + esc(D.datos.nombre.split(' ')[0]) + '. ' : '') + 'En este momento no hay un médico conectado. Te llamamos' + (D.datos.telefono ? ' al <b>' + esc(D.datos.telefono) + '</b>' : '') + ' en cuanto haya uno disponible.</p>' +
-      (D.datos.telefono ? '<p class="ts-nota">¿No es tu número? <button type="button" class="ts-liga" data-corregir data-ev="corregir_contacto">Corregir</button></p>' : '') + '<p>Si prefieres no esperar, elige el día y la hora.</p><button type="button" class="ts-btn ts-claro" data-agendar data-ev="fila_agendar">Agendar para después</button>' + EMERGENCIA + '</div>', 'fila');
+    pantalla('<div class="ts-tarjeta"><h2>Ahora no hay un médico conectado</h2><p>' + (D.datos.nombre ? 'Gracias, ' + esc(D.datos.nombre.split(' ')[0]) + '. ' : '') + 'Ya guardamos tu número y te vamos a llamar' + (D.datos.telefono ? ' al <b>' + esc(D.datos.telefono) + '</b>' : '') + ' para tu consulta.</p>' +
+      (D.datos.telefono ? '<p class="ts-nota">¿No es tu número? <button type="button" class="ts-liga" data-corregir data-ev="corregir_contacto">Corregir</button></p>' : '') + '<p>También puedes elegir el día y la hora.</p><button type="button" class="ts-btn ts-claro" data-agendar data-ev="fila_agendar">Agendar para después</button>' + EMERGENCIA + '</div>', 'fila');
   }
 
   // 1 again, to correct the name or phone
@@ -164,7 +164,7 @@
       if (!ya || d.sitio_web) return void pasoHorario();
       if (r.fila) return pasoFila();
       try { D.inicio = D.inicio || await listo; } catch (e) { return void pasoHorario(); }
-      D.ahora = true; D.hora = ''; D.intento = ''; pasoCorreo(); // a doctor is attending: on to the waiting room
+      D.ahora = true; D.hora = ''; D.intento = ''; pasoCorreo(); // a doctor is connected: on to the waiting room
     },
     correo: async function (d) {
       D.oferta = d.oferta || ''; D.datos.email = d.email = d.email.trim();
@@ -174,6 +174,7 @@
       var r;
       try { r = await api('reservar', { intento: D.intento, lead: D.lead, inicio: D.hora || undefined, ahora: D.ahora, toco_ahora: D.ahora, oferta: D.oferta, prueba: prueba, email: d.email }); } catch (e) {
         if (e.codigo === 'CONTACTO') { D.lead = D.nuevoLead = ''; guardar('apolo_lead', null); pasoContacto(); throw e; }
+        if (e.codigo === 'SIN_MEDICO') { D.ahora = false; D.intento = ''; guardar('apolo_fila', true); pasoFila(); return; } // the doctor left meanwhile
         if (e.codigo !== 'HORARIO') throw e;
         M.error('api:reservar:horario_ocupado'); D.intento = ''; D.hora = ''; D.inicio = null; pasoHorario('Ese horario se acaba de ocupar. Elige otro; tus datos siguen aquí.'); return;
       }
