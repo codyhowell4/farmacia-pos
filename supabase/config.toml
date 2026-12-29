@@ -108,3 +108,8 @@ verify_jwt = false
 # JWT, or the Vault cron token).
 [functions.telesalud]
 verify_jwt = false
+
+# Webhook of our Meta app (Messenger). Meta has no JWT: every call is checked with
+# the app secret (X-Hub-Signature-256) and refused without it.
+[functions.messenger]
+verify_jwt = false

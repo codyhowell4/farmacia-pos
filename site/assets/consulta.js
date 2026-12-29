@@ -24,12 +24,16 @@
   // Kept for this tab so a reload does not lose it.
   ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content'].forEach(function (k) { if (q.get(k)) origen[k] = q.get(k).slice(0, 80); });
   if (Object.keys(origen).length) guardar('apolo_origen', origen); else origen = leer('apolo_origen') || {};
+  if (/^[A-Za-z0-9]{12}[12]$/.test(q.get('r') || '')) guardar('apolo_msj', q.get('r')); // link of a Messenger reminder: using it stops the reminders
+  var recordatorio = leer('apolo_msj') || undefined;
   if (P.nuevo) guardar('apolo_motivo', P.motivo || null); // same for the reason
   var privado = !!token || !!leer('apolo_tele');
 
   var api = T.cliente({ url: C.url, anon: C.anon });
   var D = { config: null, inicio: null, oferta: P.motivo, lead: leer('apolo_lead') || '', datos: {}, dia: '', turno: '', hora: '', ahora: false, nuevoLead: '', pedido: 0, intento: '' };
   M.iniciar({ campana: origen.utm_campaign, contenido: origen.utm_content, prueba: prueba, enlace: privado });
+  if (q.get('r') && recordatorio && !M.rechazo()) api('msj_toque', { r: recordatorio }).catch(function () {});
+  document.addEventListener('apolo-cookies', function (e) { if (recordatorio && e.detail === 'rejected') api('msj_toque', { r: recordatorio, olvida: true }).catch(function () {}); });
 
   // ── Meta pixel ────────────────────────────────────────────
   // PageView goes out from the inline script at the top of the page (PRIMERO in
@@ -125,7 +129,7 @@
     var f = F; if (!f.id || f.fin) return; clearTimeout(f.reloj);
     if (f.ocupado) return; f.ocupado = true;
     try {
-      var r = f.dentro ? await api('fila_estado', { fila: f.id }) : await api('fila_entrar', { fila: f.id, oferta: D.oferta, campana: origen.utm_campaign, sin_medir: M.rechazo(), prueba: prueba });
+      var r = f.dentro ? await api('fila_estado', { fila: f.id }) : await api('fila_entrar', { fila: f.id, r: recordatorio, oferta: D.oferta, campana: origen.utm_campaign, sin_medir: M.rechazo(), prueba: prueba });
       if (f !== F) return; if (!f.dentro) { f.dentro = true; guardaFila(); } f.fallas = 0;
       if (r.estado === 'tomada') { if (!f.medico) { f.medico = r.medico || {}; clearInterval(f.tic); pasoPasar(); } } else if (r.estado !== 'esperando' && r.estado !== 'salio') return pasoSinDoctor(); else f.desde = Date.now() - r.segundos * 1000;
       if (f.nombre && f.nombre !== f.enviado) { await api('fila_nombre', { fila: f.id, nombre: f.nombre }); f.enviado = f.nombre; }
@@ -218,7 +222,7 @@
     if (!/^(52)?1?\d{10}$/.test(d.telefono.replace(/\D/g, ''))) valida('telefono', 'Escribe los 10 dígitos de tu celular');
     d.telefono = d.telefono.replace(/\D/g, '').slice(-10);
     D.datos = { nombre: d.nombre, telefono: d.telefono, email: D.datos.email }; D.nuevoLead = D.nuevoLead || nuevoIntento(); // same number if they tap again: one contact only
-    var primeraVez = !D.lead, r = await api('lead', { ahora: ahora, fila: ahora && F.id || undefined, intento: D.lead || D.nuevoLead, acepta: true, origen: origen, sin_medir: M.rechazo(), prueba: prueba, nombre: d.nombre, telefono: d.telefono, sitio_web: d.sitio_web });
+    var primeraVez = !D.lead, r = await api('lead', { ahora: ahora, r: recordatorio, fila: ahora && F.id || undefined, intento: D.lead || D.nuevoLead, acepta: true, origen: origen, sin_medir: M.rechazo(), prueba: prueba, nombre: d.nombre, telefono: d.telefono, sitio_web: d.sitio_web });
     D.lead = r.lead; guardar('apolo_lead', r.lead); if (primeraVez && !d.sitio_web) { M.logro('contacto'); enviado(); }
   }
   var ENVIO = {
@@ -235,7 +239,7 @@
       if (!D.oferta) valida('oferta', 'Elige el motivo de tu consulta');
       D.intento = D.intento || nuevoIntento(); // same number if the answer gets lost and they tap again: one request only
       var r;
-      try { r = await api('reservar', { intento: D.intento, lead: D.lead, fila: D.ahora && F.id || undefined, inicio: D.hora || undefined, ahora: D.ahora, toco_ahora: D.ahora, oferta: D.oferta, prueba: prueba, email: d.email }); } catch (e) {
+      try { r = await api('reservar', { intento: D.intento, r: recordatorio, sin_medir: M.rechazo(), lead: D.lead, fila: D.ahora && F.id || undefined, inicio: D.hora || undefined, ahora: D.ahora, toco_ahora: D.ahora, oferta: D.oferta, prueba: prueba, email: d.email }); } catch (e) {
         if (e.codigo === 'CONTACTO') { D.lead = D.nuevoLead = ''; guardar('apolo_lead', null); pasoContacto(); throw e; }
         if (e.codigo === 'SIN_MEDICO') { D.ahora = false; D.intento = ''; guardar('apolo_fila', { listo: true }); pasoGracias(); return; } // the doctor left meanwhile
         if (e.codigo !== 'HORARIO') throw e;

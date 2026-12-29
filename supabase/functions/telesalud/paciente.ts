@@ -3,6 +3,7 @@ import {
   ajustes, Alcance, alcance, correo, correosAdmin, correoValido, db, edad, enlacePaciente, enLlamada, exige, Falla, fechaLarga, hacerToken,
   hoyMx, ipDe, J, limite, ok, pase, plano, sala, sha256, stripe, telValido, todosAdmins, txt, usuario, uuid,
 } from './lib.ts';
+import { msjSitio } from './mensajes.ts';
 import QRCode from 'npm:qrcode@1.5.4';
 import { esServicio, cancelarSuscripcion, correoPago, correoVisita, envioPara, finalizarPago, prepararPago, recetasDe, reembolsar, rxValida, verPedido, vigencia } from './pedidos.ts';
 
@@ -80,6 +81,7 @@ const filaEntrar = async (req: Request, b: J) => {
   const { data: of } = b.oferta ? await db.from('tele_offers').select('slug').eq('slug', txt(b.oferta, 30)).maybeSingle() : { data: null };
   ok(await db.from('tele_fila').upsert({ id, org_id: s.org_id, oferta: of?.slug || null, campana: b.sin_medir === true ? null : etiqueta(b.campana) || null, dispositivo: b.sin_medir === true ? null : dispositivoDe(ua),
     nombre, nombre_at: nombre ? new Date().toISOString() : null, sin_medir: b.sin_medir === true, es_prueba: b.prueba === true }, { onConflict: 'id', ignoreDuplicates: true }).select('id'));
+  await msjSitio(b, 'fila');
   return { estado: 'esperando', segundos: 0 };
 };
 const filaEstado = async (b: J) => {
@@ -166,6 +168,7 @@ const reservar = async (req: Request, b: J) => {
     }
   }
   if (tomada) ok(await db.from('tele_fila').update({ consult_id: id, lead_id: lead }).eq('id', tomada.id).select('id'));
+  await msjSitio(b, 'cita');
   const n = ok(await db.from('tele_consults').select('*').eq('id', id).single()) as J;
   await Promise.all([cuando ? avisarCita(id, 'nueva') : anotaCorreo(id, 'correo_paciente', await correo(email, 'Completa tus datos para ver al médico', { titulo: `Hola, ${nombrePila(nombre)}`, parrafos: ['Recibimos tu solicitud. Para entrar a tu consulta por video completa los datos del paciente desde este enlace privado.'], boton: ['Completar mis datos', await enlacePaciente(id, 'datos')] })), avisarAdmins(n)]);
   return { t: token, estado: n.estado, programada: n.programada };
@@ -203,7 +206,7 @@ const lead = async (req: Request, b: J) => {
   }
   const { data: av } = b.acepta === true ? await db.from('consent_texts').select('version').eq('type', 'privacidad').eq('active', true).maybeSingle() : { data: null };
   const l = { id: await guardarLead(req, s, b, { id, nombre, telefono, email, ...ahora, ...(b.acepta === true ? { acepto_at: new Date().toISOString(), aviso_version: av?.version || null } : {}) }) };
-  await enlaza();
+  await enlaza(); await msjSitio(b, 'datos');
   if (b.prueba !== true && (b.ahora === true ? fila : !s.activo || (!count && !s.modo_sin_medico))) await avisa();
   return { lead: l.id, fila };
 };
@@ -523,6 +526,7 @@ export const paciente = async (accion: string, req: Request, b: J): Promise<J | 
     case 'evento': return await evento(req, b);
     case 'reservar': return await reservar(req, b);
     case 'lead': return await lead(req, b);
+    case 'msj_toque': return BOTS.test(req.headers.get('user-agent') || '') ? { ok: true } : await msjSitio(b, b.olvida === true ? 'olvida' : 'toque');
     case 'fila_entrar': return await filaEntrar(req, b);
     case 'fila_estado': return await filaEstado(b);
     case 'fila_nombre': return await filaNombre(b);

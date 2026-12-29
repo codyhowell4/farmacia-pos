@@ -1,6 +1,7 @@
 // pg_cron entry points (Vault token). Every step claims its row first, so an
 // overlapping run cannot send or charge twice.
 import { ajustes, correo, correosAdmin, db, enlacePaciente, exige, fechaDia, fechaLarga, hoyMx, J, ok, pesos, stripe, whatsappMedico } from './lib.ts';
+import { cronMensajes } from './mensajes.ts';
 import { avisarSeguimiento } from './paciente.ts';
 import { articulosPaquete, correoPago, correoVisita, esServicio, finalizarPago, problemaPaquete, rxValida } from './pedidos.ts';
 
@@ -96,7 +97,8 @@ export const mantenimiento = async () => {
 };
 
 export const cron = async (accion: string, req: Request) => {
-  if (accion !== 'cron_avisos' && accion !== 'cron_mantenimiento') return null;
+  if (!['cron_avisos', 'cron_mantenimiento', 'cron_mensajes'].includes(accion)) return null;
   const { data } = await db.rpc('check_internal_cron_token', { p_token: req.headers.get('x-cron-secret') || '' }); exige(data === true, 'No autorizado', 401);
+  if (accion === 'cron_mensajes') return await cronMensajes();
   return accion === 'cron_avisos' ? await avisos() : await mantenimiento();
 };

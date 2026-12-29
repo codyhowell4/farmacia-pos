@@ -229,5 +229,52 @@ do $$ declare a uuid := gen_random_uuid(); b uuid := gen_random_uuid(); c uuid :
   insert into t_res (prueba, ok) select 'funciones nuevas solo para el servidor', count(*) = 4 and bool_and(not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute') and has_function_privilege('service_role', p.oid, 'execute'))
     from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('tele_slots_publicos','tele_reservar','tele_registrar_eventos','tele_embudo_completo');
 end $$;
+-- Messenger reminders
+do $$ declare o uuid := pg_temp.id('org'); ms bigint := (extract(epoch from now()) * 1000)::bigint; m tele_msj; j jsonb; x record; d date := '2026-03-10'; z text := 'America/Mexico_City'; medio timestamptz := (now() at time zone 'America/Mexico_City')::date + time '18:00' at time zone 'America/Mexico_City';
+  ev text := '[{"p":"%s","t":"%s","at":%s,"consulta":%s}]'; begin
+  insert into t_res (prueba, ok) values
+    ('msj: horario normal', tele_msj_cuando((d + time '10:00') at time zone z, 3) = (d + time '13:00') at time zone z),
+    ('msj: 10 pm pasa a 8 am', tele_msj_cuando((d + time '19:30') at time zone z, 3) = (d + 1 + time '08:00') at time zone z and tele_msj_cuando((d + time '23:30') at time zone z, 3) = (d + 1 + time '08:00') at time zone z),
+    ('msj: 20 h de madrugada pasa a 8 am si cabe', tele_msj_cuando((d + time '10:00') at time zone z, 20) = (d + 1 + time '08:00') at time zone z),
+    ('msj: si a las 8 am ya pasaron 24 h, se omite', tele_msj_cuando((d + time '07:00') at time zone z, 20) is null and tele_msj_cuando((d + time '02:30') at time zone z, 20) is null),
+    ('msj: apagado de fábrica', (select column_default = 'false' from information_schema.columns where table_name = 'tele_settings' and column_name = 'msj_activo'));
+  delete from tele_msj; update tele_settings set msj_activo = false;
+  perform tele_msj_eventos(format(ev, '900000001', 'mensaje', ms - 60000, 'false')::jsonb); select * into m from tele_msj;
+  insert into t_res (prueba, ok) values ('msj: un mensaje abre el chat', m.origen = 'mensaje' and m.codigo ~ '^[A-Za-z0-9]{12}$' and m.persona <> '900000001');
+  perform tele_msj_eventos(format(ev, '900000001', 'mensaje', ms - 50000, 'false')::jsonb);
+  insert into t_res (prueba, ok) select 'msj: dos líneas seguidas siguen siendo la apertura', cancelado_at is null and inicio_at > m.inicio_at from tele_msj;
+  perform tele_msj_eventos(format(ev, '900000001', 'pagina', ms - 40000, 'true')::jsonb); perform tele_msj_eventos(format(ev, '900000001', 'mensaje', ms - 50000, 'false')::jsonb);
+  insert into t_res (prueba, ok) select 'msj: evento repetido no cancela', cancelado_at is null from tele_msj;
+  perform tele_msj_eventos(format(ev, '900000001', 'mensaje', ms - 30000, 'false')::jsonb);
+  insert into t_res (prueba, ok) select 'msj: contestar cancela', motivo = 'respondio' from tele_msj;
+  perform tele_msj_eventos(format(ev, '900000001', 'lead', ms - 20000, 'false')::jsonb);
+  insert into t_res (prueba, ok) select 'msj: terminar el formulario vuelve a empezar', cancelado_at is null and origen = 'lead' from tele_msj;
+  perform tele_msj_eventos(format(ev, '900000001', 'alto', ms - 10000, 'false')::jsonb); perform tele_msj_eventos(format(ev, '900000001', 'lead', ms - 5000, 'false')::jsonb);
+  insert into t_res (prueba, ok) select 'msj: ALTO es definitivo', baja_at is not null and motivo = 'alto' from tele_msj;
+  perform tele_msj_eventos(format(ev, '900000002', 'pagina', ms, 'false')::jsonb); perform tele_msj_eventos(format(ev, '900000003', 'pagina', ms, 'true')::jsonb);
+  insert into t_res (prueba, ok) select 'msj: la Página solo abre chat con el enlace', count(*) = 2 from tele_msj;
+  -- sending: 6 pm Mexico City as "now"
+  delete from tele_msj;
+  insert into tele_msj (org_id, persona, psid, origen, inicio_at, motivo, cancelado_at, baja_at, es_prueba) values
+    (o, repeat('1', 64), '900000011', 'mensaje', medio - interval '3 hours 1 minute', null, null, null, false), (o, repeat('2', 64), '900000012', 'mensaje', medio - interval '2 hours 50 minutes', null, null, null, false),
+    (o, repeat('3', 64), '900000013', 'mensaje', medio - interval '20 hours 5 minutes', null, null, null, false), (o, repeat('4', 64), '900000014', 'mensaje', medio - interval '24 hours 1 minute', null, null, null, false),
+    (o, repeat('5', 64), '900000015', 'mensaje', medio - interval '3 hours 1 minute', 'respondio', now(), null, false), (o, repeat('6', 64), '900000016', 'mensaje', medio - interval '3 hours 1 minute', 'alto', now(), now(), false),
+    (o, repeat('7', 64), '900000017', 'prueba', medio - interval '3 hours 1 minute', null, null, null, true), (o, repeat('8', 64), '900000018', 'mensaje', medio - interval '8 hours', null, null, null, false);
+  insert into t_res (prueba, ok) select 'msj: apagado no envía', count(*) = 0 from tele_msj_reclama(false, medio);
+  update tele_settings set msj_activo = true;
+  insert into t_res (prueba, ok) select 'msj: de noche no envía', count(*) = 0 from tele_msj_reclama(false, medio + interval '4 hours');
+  insert into t_res (prueba, ok, detalle) select 'msj: solo a quien toca', string_agg(q.psid || ':' || q.n, ',' order by q.psid) = '900000011:1,900000013:2', string_agg(q.psid || ':' || q.n, ',') from tele_msj_reclama(false, medio) q;
+  insert into t_res (prueba, ok) select 'msj: cada recordatorio una vez', count(*) = 0 from tele_msj_reclama(false, medio);
+  insert into t_res (prueba, ok) select 'msj: la prueba solo toca chats de prueba', count(*) = 2 and bool_and(q.psid = '900000017') from tele_msj_reclama(true, medio) q;
+  update tele_msj set r1_estado = 'enviado' where r1_at is not null; update tele_msj set r2_estado = 'enviado' where r2_at is not null;
+  perform tele_msj_sitio((select codigo from tele_msj where psid = '900000011'), 1, 'toque', true); perform tele_msj_sitio((select codigo from tele_msj where psid = '900000013'), 2, 'cita', true);
+  insert into t_res (prueba, ok) select 'msj: tocar no cancela, pedir cita sí', bool_or(psid = '900000011' and cancelado_at is null) and bool_or(psid = '900000013' and motivo = 'cita') from tele_msj;
+  j := tele_msj_embudo(o, medio - interval '1 minute', medio + interval '1 minute');
+  insert into t_res (prueba, ok, detalle) values ('msj: conteos del embudo, sin pruebas', j->'recordatorios' = '[{"n":1,"enviados":1,"fallaron":0,"tocaron":1,"fila":0,"datos":0,"citas":0},{"n":2,"enviados":1,"fallaron":0,"tocaron":1,"fila":0,"datos":0,"citas":1}]', (j->'recordatorios')::text);
+  perform tele_msj_sitio((select codigo from tele_msj where psid = '900000018'), 1, 'fila', false);
+  insert into t_res (prueba, ok) select 'msj: rechazó cookies, cancela sin contar', motivo = 'sitio' and toque1_at is null and fila_at is null from tele_msj where psid = '900000018';
+  insert into t_res (prueba, ok) select 'msj: público y cuentas sin acceso', bool_and(not has_table_privilege(r, 'public.tele_msj', p)) from unnest(array['anon','authenticated']) r, unnest(array['select','insert','update','delete']) p;
+  insert into t_res (prueba, ok) select 'msj: funciones solo para el servidor', count(*) = 6 and bool_and(not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'tele\_msj\_%';
+end $$;
 select n, prueba, ok, detalle from t_res order by ok, n;
 rollback;

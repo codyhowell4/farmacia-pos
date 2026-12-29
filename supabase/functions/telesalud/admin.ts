@@ -1,5 +1,6 @@
 // Admin panel and packers.
 import { ajustes, b64u, conRol, correo, correoValido, db, enlacePaciente, exige, Falla, fechaLarga, hoyMx, J, lunesDe, ok, secretos, sha256, sumaDias, txt, uuid } from './lib.ts';
+import { adminMensajes } from './mensajes.ts';
 import { avisarCita, cancelar, fijarHora, horarios, filaViva } from './paciente.ts';
 import { articulosPaquete, cancelarSuscripcion, problemaPaquete, reembolsar, sinReembolso } from './pedidos.ts';
 
@@ -105,7 +106,9 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
     case 'ad_embudo': { const dias = b.dias ? num(b.dias, 1, 365, 'Revisa el periodo') : 0; return { filas: ok(await db.rpc('tele_embudo', { p_org: u.org_id, p_desde: dias ? new Date(Date.now() - dias * 864e5).toISOString() : null })) }; }
     case 'ad_pagina': { // steps and taps on /consulta; whole days in Mexico City time
       const f = (v: unknown) => { exige(/^\d{4}-\d{2}-\d{2}$/.test(String(v)), 'Revisa las fechas'); return String(v); }; const desde = f(b.desde), hasta = f(b.hasta); exige(desde <= hasta, 'La fecha inicial debe ser antes de la final');
-      return ok(await db.rpc('tele_embudo_completo', { p_org: u.org_id, p_desde: `${desde}T00:00:00-06:00`, p_hasta: `${sumaDias(hasta, 1)}T00:00:00-06:00`, p_campana: typeof b.campana === 'string' ? txt(b.campana, 80) : null, p_dispositivo: ['movil', 'tableta', 'computadora'].includes(b.dispositivo) ? b.dispositivo : null })) as J; }
+      const [d, m] = await Promise.all([db.rpc('tele_embudo_completo', { p_org: u.org_id, p_desde: `${desde}T00:00:00-06:00`, p_hasta: `${sumaDias(hasta, 1)}T00:00:00-06:00`, p_campana: typeof b.campana === 'string' ? txt(b.campana, 80) : null, p_dispositivo: ['movil', 'tableta', 'computadora'].includes(b.dispositivo) ? b.dispositivo : null }),
+        db.rpc('tele_msj_embudo', { p_org: u.org_id, p_desde: `${desde}T00:00:00-06:00`, p_hasta: `${sumaDias(hasta, 1)}T00:00:00-06:00` })]);
+      return { ...ok(d) as J, messenger: ok(m) }; }
     case 'ad_gestion': { // internal follow-up status, one tap; tapping the active one clears it
       const g = b.gestion || null; exige(!g || ['llamado', 'no_contesto', 'confirmado', 'asistio', 'no_asistio'].includes(g), 'Estado no válido');
       if (b.lead) { exige(!g || ['llamado', 'no_contesto'].includes(g), 'Estado no válido'); ok(await db.from('tele_leads').update({ gestion: g, gestion_at: g ? new Date().toISOString() : null, gestion_por: g ? u.id : null }).eq('id', uuid(b.lead)).eq('org_id', u.org_id).select('id').single()); return { ok: true }; }
@@ -183,6 +186,7 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
     case 'ad_suscripciones': return { suscripciones: (ok(await db.from('tele_subscriptions').select('*, customers(full_name), tele_packages(nombre)').order('created_at', { ascending: false }).limit(200)) as J[]).map((x) => ({ id: x.id, paciente: x.customers?.full_name, paquete: x.tele_packages?.nombre, precio: Number(x.precio), estado: x.estado, proximo_cobro: x.proximo_cobro, vence: x.vence })) };
     case 'ad_cancelar_suscripcion': await cancelarSuscripcion(ok(await db.from('tele_subscriptions').select('*').eq('id', uuid(b.id)).single()) as J); return { ok: true };
     case 'ad_factura': ok(await db.from('tele_invoices').update({ estado: 'emitida', folio_fiscal: txt(b.folio_fiscal, 60) || null, emitida_at: ya }).eq('id', uuid(b.id)).select('id').single()); return { ok: true };
+    case 'ad_msj': case 'ad_msj_conectar': case 'ad_msj_probar': case 'ad_msj_activar': return await adminMensajes(accion, b);
     case 'ad_ajustes': return { ajustes: await ajustes(), servicios: secretos() };
     case 'ad_ajustes_guardar': {
       const c: J = { updated_at: ya }; const s = await ajustes();
