@@ -164,15 +164,21 @@ const ldScript = (obj) => `<script type="application/ld+json">${JSON.stringify(o
 // Runs before anything else on /consulta: Meta PageView and our own first beacon, so
 // visitors who leave before the page is usable still count. Neither runs after
 // «Rechazar», on a private link or tab, and Meta does not get ?prueba=1 visits.
-// Meta receives one fixed image address: never add anything to it (no reason, campaign or person).
+// Lead: a real tap on either of the two first buttons, once per visit (tab), sent before the page reacts to it.
+// Contact: when name and phone are saved (consulta.js). Bots send neither.
+// Meta receives one fixed image address per event: never add anything to it (no reason, campaign or person).
 const PIXEL_META = '1576151074275630';
 const PRIMERO = `<script>(function(){var no=false,q=new URLSearchParams(location.search),lee=function(k){try{return JSON.parse(sessionStorage.getItem(k))}catch(e){return null}};
 try{no=localStorage.getItem('apolo_cookies')==='rejected'}catch(e){}
 if(no||/[#&]t=/.test(location.hash)||(lee('apolo_tele')&&!q.get('nueva')))return;
 document.addEventListener('apolo-cookies',function(e){no=e.detail==='rejected'});
 var pr=q.get('prueba')?q.get('prueba')!=='0':!!lee('apolo_prueba'),o=/[?&]utm_/.test(location.search)?{utm_campaign:q.get('utm_campaign'),utm_content:q.get('utm_content')}:lee('apolo_origen')||{},id='';
-window.APOLO_META=function(ev){if(no||pr)return;var i=new Image();i.referrerPolicy='no-referrer';i.src='https://www.facebook.com/tr?id=${PIXEL_META}&ev='+ev+'&dl='+encodeURIComponent('https://apolofarmacia.com.mx/consulta')+'&noscript=1'};
+var salio=false;
+window.APOLO_META=function(ev){if(no||pr)return;if(ev!=='PageView'&&(navigator.webdriver||/bot|crawl|spider|facebookexternalhit|meta-external|bingpreview|headless|lighthouse/i.test(navigator.userAgent.replace(/cubot/i,''))))return;
+if(ev==='Lead'){if(salio||lee('apolo_lead_meta'))return;salio=true;try{sessionStorage.setItem('apolo_lead_meta','1')}catch(e){}}
+var i=new Image();i.referrerPolicy='no-referrer';i.src='https://www.facebook.com/tr?id=${PIXEL_META}&ev='+ev+'&dl='+encodeURIComponent('https://apolofarmacia.com.mx/consulta')+'&noscript=1'};
 APOLO_META('PageView');
+document.addEventListener('click',function(e){if(e.isTrusted&&e.target.closest&&e.target.closest('.ts-primero [data-cuando]'))APOLO_META('Lead')},true);
 try{id=sessionStorage.getItem('apolo_medida')||''}catch(e){}
 if(!id){id=window.crypto&&crypto.randomUUID?crypto.randomUUID():'10000000-1000-4000-8000-100000000000'.replace(/[018]/g,function(c){return(+c^Math.random()*16>>+c/4).toString(16)});try{sessionStorage.setItem('apolo_medida',id)}catch(e){}}
 window.APOLO_VISITA=id;
@@ -188,7 +194,7 @@ const SITIO_WEB_SECTION = `<section id="sitio-web" style="background: #F5F7FB; p
 <h2 style="margin: 0; font-size: 22px; font-weight: 800; color: #141B3A">SITIO WEB: COOKIES, GOOGLE ANALYTICS Y META</h2>
 <p style="${P}">En el sitio web apolofarmacia.com.mx usamos cookies propias y el almacenamiento de tu navegador para que el sitio funcione (recordar tu elección sobre cookies y, en la Tienda, tu sesión y tu pedido), y cookies de Google Analytics (servicio de Google LLC) para medir de forma estadística cómo se usa el sitio: páginas visitadas, botones y enlaces que se tocan, tipo de dispositivo y navegador, ciudad aproximada y, en la Tienda, qué categorías y productos se agregan o apartan, identificados solo por su clave interna.</p>
 <p style="${P}">No enviamos a Google Analytics tu nombre, correo, teléfono, CURP, número de membresía ni ningún dato de salud, y la medición no se vincula con tu cuenta. Es una finalidad secundaria: puedes negarte sin que eso afecte los servicios. Google puede tratar estos datos en servidores fuera de México.</p>
-<p style="${P}">En la página de consulta por video, además, contamos con nuestros propios medios los pasos, botones y tiempo en la página, sin guardar lo que escribes, y avisamos a Meta que hubo una visita o un registro, sin decirle quién eres ni el motivo de tu consulta. Esta medición funciona desde que abres la página, salvo que la rechaces.</p>
+<p style="${P}">En la página de consulta por video, además, contamos con nuestros propios medios los pasos, botones y tiempo en la página, sin guardar lo que escribes, y avisamos a Meta que hubo una visita, que alguien pidió ver a un doctor o que dejó sus datos de contacto, sin decirle quién eres ni el motivo de tu consulta. Esta medición funciona desde que abres la página, salvo que la rechaces.</p>
 <p style="${P}">Si nos escribes por Messenger a la página de Facebook de Farmacia Apolo, o abres ese chat desde uno de nuestros formularios, podemos enviarte hasta dos recordatorios de tu consulta gratis dentro de las 24 horas siguientes. Para hacerlo usamos el identificador que Meta le da a tu chat, que borramos a las 48 horas, y no guardamos lo que escribes. El enlace del recordatorio lleva una clave para saber si ya lo abriste o pediste tu consulta y no volver a escribirte. Es una finalidad secundaria: responde ALTO y no recibirás más recordatorios.</p>
 <p style="${P}">Para rechazar toda la medición toca «Rechazar» en el aviso de cookies del sitio: a partir de ese momento el sitio deja de usar Google Analytics, el píxel de Meta y nuestra medición en ese navegador. También puedes bloquear o borrar las cookies desde la configuración de tu navegador. <a href="#sitio-web" data-cookie-reset data-track-skip>Cambiar mi elección de cookies</a>.</p>
 </div></section>

@@ -4,7 +4,7 @@
 // «Ver doctor más tarde»: name and phone (saved at once), day and time, email, which saves the request; then
 // patient data and consents, and the shared patient portal (telesalud.js). Clicks and steps: medida.js (own).
 // PRIVACY: nothing typed or chosen here is ever sent to Google or Meta. The
-// Meta pixel only reports PageView and Lead, unless cookies were rejected, and
+// Meta pixel only reports PageView, Lead (tap on one of the two first buttons) and Contact (contact saved), unless cookies were rejected, and
 // never on a private link. Meta's script (fbevents.js) is NOT loaded.
 (function () {
   'use strict';
@@ -40,7 +40,7 @@
   // tools/build-site.mjs), which also defines APOLO_META. It is an image with
   // fixed values, not fbevents.js: that script takes its behaviour from Events
   // Manager and would run next to a health form. The CSP blocks it.
-  // Runs unless «Rechazar». Do not add parameters: Meta only learns "a visit" or "a contact".
+  // Runs unless «Rechazar». Do not add parameters: Meta only learns "a visit", "a lead" or "a contact".
 
   var vivo = null, listo = null;
   function portal(t, v) {
@@ -213,7 +213,7 @@
   var edad = function (s) { var p = s.split('-').map(Number), n = new Date(), a = n.getFullYear() - p[0]; if (n.getMonth() + 1 < p[1] || (n.getMonth() + 1 === p[1] && n.getDate() < p[2])) a--; return a; };
   var MENOR = 'La consulta por video es para mayores de 18 años. Te esperamos en sucursal.';
   var valida = function (campo, m) { M.error('valida:' + campo); var x = caja.querySelector('[name=' + campo + ']'); if (x) x.focus({ preventScroll: true }); var e = new Error(m); e.visto = true; throw e; };
-  function enviado() { if (window.APOLO_META) window.APOLO_META('Lead'); if (window.apoloTrack) window.apoloTrack('generate_lead', { button_location: 'consulta_video' }); }
+  function enviado() { if (window.APOLO_META) window.APOLO_META('Contact'); if (window.apoloTrack) window.apoloTrack('generate_lead', { button_location: 'consulta_video' }); }
   var nuevoIntento = function () { return window.crypto && crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, function (c) { return (+c ^ Math.random() * 16 >> +c / 4).toString(16); }); };
 
   async function guardaContacto(d, ahora) {
