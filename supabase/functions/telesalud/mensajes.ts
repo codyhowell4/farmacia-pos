@@ -51,10 +51,14 @@ const conectar = async () => {
   const t = env('MESSENGER_PAGE_TOKEN'), verifica = env('MESSENGER_VERIFY_TOKEN'), url = `${env('SUPABASE_URL')}/functions/v1/messenger`; let donde = 'la Página';
   try {
     const p = await graph('GET', 'me?fields=id,name', t); donde = 'la app'; const app = await graph('GET', 'app?fields=id,name', t);
+    donde = 'la revisión de la llave'; const k = (await graph('GET', `debug_token?input_token=${encodeURIComponent(t)}`, `${app.id}|${env('MESSENGER_APP_SECRET')}`)).data || {};
+    exige(k.type === 'PAGE', 'La llave que pegaste no es de la Página. Genera la de la Página Farmacia Apolo y pégala otra vez en Supabase.', 409);
+    const permisos = ['pages_messaging', 'pages_manage_metadata'].filter((x) => !(k.scopes || []).includes(x)); exige(!permisos.length, `A la llave de la Página le falta permiso: ${permisos.join(', ')}`, 409);
+    exige(!k.expires_at || k.expires_at * 1000 > Date.now() + 300 * 864e5, 'La llave de la Página caduca pronto. Hay que generar una que no caduque.', 409);
     donde = 'el webhook'; await graph('POST', `${app.id}/subscriptions`, `${app.id}|${env('MESSENGER_APP_SECRET')}`, { object: 'page', callback_url: url, verify_token: verifica, fields: CAMPOS, include_values: true });
     donde = 'la suscripción de la Página'; await graph('POST', `${p.id}/subscribed_apps`, t, { subscribed_fields: CAMPOS });
     return { ok: true, pagina: p.name, app: app.name };
-  } catch (e) { throw new Falla(`Meta no aceptó ${donde}: ${(e as Error).message}`, 502); }
+  } catch (e) { if (e instanceof Falla) throw e; throw new Falla(`Meta no aceptó ${donde}: ${(e as Error).message}`, 502); }
 };
 
 export const adminMensajes = async (accion: string, b: J) => {
