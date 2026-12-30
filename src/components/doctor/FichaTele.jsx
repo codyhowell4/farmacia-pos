@@ -25,14 +25,15 @@ const FichaTele = ({ c, f }) => {
     <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold text-slate-900 text-base">{c.oferta}</h3><Etiquetas c={c} /></div>
       {c.adicionales?.length > 0 && <p><span className="font-medium">También le interesa:</span> {c.adicionales.join(', ')}</p>}
-      <p><span className="font-medium">En sus palabras:</span> {c.motivo || 'No escribió nada.'}</p>
+      <p><span className="font-medium">En sus palabras:</span> {c.motivo || (c.rapida ? 'Entró por la fila sin escribir. Pregúntale el motivo.' : 'No escribió nada.')}</p>
+      {c.rapida && c.datos_pendientes && <p className="rounded-lg bg-slate-50 border border-slate-200 p-2 text-slate-700">Aceptó la consulta por video y el aviso de privacidad, y declaró tener 18 años o más. Su correo, fecha de nacimiento, ubicación y los demás consentimientos se le piden al terminar la llamada.</p>}
       {c.tutor && <p className="text-amber-800 font-medium">Menor de edad. Tutor presente: {c.tutor}</p>}
       {al && al !== 'Niega alergias' && <p className="rounded-lg bg-red-50 border border-red-200 text-red-800 p-2"><b>Alergias:</b> {al}</p>}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
         <Dato t="Edad">{c.paciente.edad != null ? `${c.paciente.edad} años` : ''}</Dato><Dato t="Sexo">{SEXO[c.paciente.sexo]}</Dato>
         {f && <><Dato t="Nacimiento">{f.nacimiento ? parseDateLocal(f.nacimiento).toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' }) : ''}</Dato>
           <Dato t="Cita">{c.programada ? fechaHora(c.programada) : 'Sin cita, entró a la espera'}</Dato></>}
-        <Dato t={c.seguimiento ? 'Se conectó desde (última vez)' : 'Se conecta desde'} ancho>{c.ubicacion}</Dato>
+        <Dato t={c.seguimiento ? 'Se conectó desde (última vez)' : 'Se conecta desde'} ancho>{c.ubicacion || (c.rapida && c.datos_pendientes ? 'Pregúntale al inicio: colonia y ciudad' : '')}</Dato>
         {f && <><Dato t="Teléfono"><a className="underline" href={`tel:${f.telefono}`}>{f.telefono}</a></Dato><Dato t="Correo">{f.email}</Dato>
           <Dato t="Talla">{medida(f.talla, 'cm')}</Dato><Dato t="Peso">{medida(f.peso, 'kg')}</Dato>
           {(!al || al === 'Niega alergias') && <Dato t="Alergias">{al}</Dato>}
@@ -44,7 +45,7 @@ const FichaTele = ({ c, f }) => {
         <div><h4 className="font-semibold text-slate-900 mb-1">Consultas anteriores</h4>
           {!f.visitas.length ? <p className="text-slate-600">Es su primera consulta con nota.</p> : <ul className="divide-y divide-slate-100">{f.visitas.map((v) => (
             <li key={v.id} className="py-2"><p className="font-medium">{corta(v.fecha)} · {v.video ? 'Video' : 'En sucursal'}{v.medico ? ` · ${v.medico}` : ''}</p>
-              <p className="whitespace-pre-wrap"><span className="text-slate-500">Diagnóstico:</span> {v.diagnostico || 'Sin registro'}</p><p className="whitespace-pre-wrap"><span className="text-slate-500">Plan:</span> {v.plan || 'Sin registro'}</p></li>))}</ul>}</div>
+              <p className="whitespace-pre-wrap"><span className="text-slate-500">Diagnóstico:</span> {v.diagnostico || 'Sin registro'}</p><p className="whitespace-pre-wrap"><span className="text-slate-500">Plan:</span> {v.plan || 'Sin registro'}</p>{[['Plan de alimentación', v.plan_alimentacion], ['Plan de ejercicio', v.plan_ejercicio]].filter(([, x]) => x).map(([k, x]) => <details key={k}><summary className="cursor-pointer text-[#1E2A8A]">{k}</summary><p className="whitespace-pre-wrap">{x}</p></details>)}</li>))}</ul>}</div>
       </>}
     </section>
   );

@@ -121,6 +121,7 @@ export const alcance = async (req: Request, b: J): Promise<Alcance> => {
     const c = ok(await db.from('tele_consults').select('*').eq('id', id).maybeSingle()) as J;
     exige(c?.id, 'Este enlace no es válido', 401);
     if (tipo === 'n') return { consultas: [c, ...((await db.from('tele_consults').select('*').eq('seguimiento_de', c.id)).data || [])], actual: c, verificado: false, usuario: null };
+    if (!c.email) return { consultas: [c], actual: c, verificado: false, usuario: null }; // no mailbox to prove yet
     const todas = ok(await db.from('tele_consults').select('*').eq('customer_id', c.customer_id).eq('email', c.email).order('created_at', { ascending: false })) as J[];
     return { consultas: todas, actual: b.consulta ? todas.find((x) => x.id === b.consulta) || c : c, verificado: true, usuario: null };
   }

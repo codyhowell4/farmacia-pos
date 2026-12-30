@@ -1,5 +1,5 @@
 // Admin panel and packers.
-import { ajustes, b64u, conRol, correo, correoValido, db, enlacePaciente, exige, Falla, fechaLarga, hoyMx, J, lunesDe, ok, secretos, sha256, sumaDias, txt, uuid } from './lib.ts';
+import { ajustes, b64u, conRol, correo, correoValido, db, enlacePaciente, exige, Falla, fechaLarga, hacerToken, hoyMx, J, lunesDe, ok, secretos, sha256, SITIO, sumaDias, txt, uuid } from './lib.ts';
 import { adminMensajes } from './mensajes.ts';
 import { avisarCita, cancelar, fijarHora, horarios, filaViva } from './paciente.ts';
 import { articulosPaquete, cancelarSuscripcion, problemaPaquete, reembolsar, sinReembolso } from './pedidos.ts';
@@ -96,12 +96,14 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
   switch (accion) {
     case 'ad_consultas': {
       const [cs, ls, ms, fa] = await Promise.all([
-        db.from('tele_consults').select('id,estado,oferta,created_at,en_cola_desde,programada,aceptada_at,terminada_at,customer_id,doctor_id,telefono,email,por_confirmar,datos_pendientes,correo_paciente,correo_admin,gestion,gestion_at,toco_ahora_at,es_prueba,adicionales,lead_id,seguimiento_de,customers(full_name),profiles!tele_consults_doctor_id_fkey(full_name)').order('created_at', { ascending: false }).limit(500),
+        db.from('tele_consults').select('id,estado,oferta,created_at,en_cola_desde,programada,aceptada_at,terminada_at,customer_id,doctor_id,telefono,email,por_confirmar,datos_pendientes,datos_despues,menor_at,correo_paciente,correo_admin,gestion,gestion_at,toco_ahora_at,es_prueba,adicionales,lead_id,seguimiento_de,customers(full_name),profiles!tele_consults_doctor_id_fkey(full_name)').order('created_at', { ascending: false }).limit(500),
         db.from('tele_leads').select('*').order('created_at', { ascending: false }).limit(500), db.from('tele_messages').select('id', { count: 'exact', head: true }).eq('hilo', 'soporte').eq('de', 'paciente').is('leido_at', null),
         db.from('tele_invoices').select('*, tele_orders(folio,total)').order('created_at', { ascending: false }).limit(100)]);
       const l = ok(cs) as J[]; // a booking made from this contact, or later by the same person
       const pidio = (x: J) => l.some((c) => c.lead_id === x.id || ((c.telefono === x.telefono || (x.email && c.email === x.email)) && c.created_at >= x.created_at));
       return { consultas: l.map((c) => ({ ...c, paciente: c.customers?.full_name, medico: c.profiles?.full_name, customers: undefined, profiles: undefined })), contactos: (ok(ls) as J[]).map((x) => ({ ...x, inicio_consulta: pidio(x) })), facturas: ok(fa), mensajes_nuevos: ms.count || 0 }; }
+    // Private link to complete the data, for staff to send by phone when the patient left without giving an email. Opens only that visit.
+    case 'ad_enlace': { const c = ok(await db.from('tele_consults').select('id,datos_pendientes').eq('id', uuid(b.consulta)).eq('org_id', u.org_id).single()) as J; exige(c.datos_pendientes, 'Ese paciente ya completó sus datos.', 409); return { url: `${SITIO}#t=${await hacerToken('n', c.id)}&v=datos` }; }
     case 'ad_fila': return { ahora: new Date().toISOString(), fila: await filaViva(u.org_id) };
     case 'ad_embudo': { const dias = b.dias ? num(b.dias, 1, 365, 'Revisa el periodo') : 0; return { filas: ok(await db.rpc('tele_embudo', { p_org: u.org_id, p_desde: dias ? new Date(Date.now() - dias * 864e5).toISOString() : null })) }; }
     case 'ad_pagina': { // steps and taps on /consulta; whole days in Mexico City time

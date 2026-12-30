@@ -217,7 +217,7 @@ ${note.modality === 'video'
   : ''}
 ${diagnosticosSection}
 ${section('Pronóstico', note.pronostico || '')}
-${section('Plan', note.plan || '')}
+${section('Plan', [note.plan, note.plan_alimentacion && `Plan de alimentación:\n${note.plan_alimentacion}`, note.plan_ejercicio && `Plan de ejercicio:\n${note.plan_ejercicio}`].filter(Boolean).join('\n\n'))}
     </structuredBody>
   </component>
 </ClinicalDocument>`;

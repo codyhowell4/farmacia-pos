@@ -276,5 +276,30 @@ do $$ declare o uuid := pg_temp.id('org'); ms bigint := (extract(epoch from now(
   insert into t_res (prueba, ok) select 'msj: público y cuentas sin acceso', bool_and(not has_table_privilege(r, 'public.tele_msj', p)) from unnest(array['anon','authenticated']) r, unnest(array['select','insert','update','delete']) p;
   insert into t_res (prueba, ok) select 'msj: funciones solo para el servidor', count(*) = 6 and bool_and(not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'tele\_msj\_%';
 end $$;
+
+-- «Ver doctor ahora»: data after the call
+do $$
+declare o uuid := pg_temp.id('org'); k uuid; c uuid; a uuid; d uuid := pg_temp.id('docA'); m text;
+begin
+  insert into customers (org_id, full_name, phone) values (o, 'Prueba Rápida', '5500000099') returning id into k;
+  insert into tele_consults (org_id, token_hash, oferta, customer_id, telefono, ubicacion, datos_pendientes, datos_despues, es_prueba) values (o, 'rapida', 'zz_prueba', k, '5500000099', '', true, true, true) returning id into c;
+  insert into t_res (prueba, ok) values ('rápida: entra sin correo', true);
+  begin insert into tele_consults (org_id, token_hash, oferta, customer_id, telefono, ubicacion) values (o, 'sincorreo', 'zz_prueba', k, '55', 'x'); m := 'pasó'; exception when check_violation then m := 'no'; end;
+  insert into t_res (prueba, ok, detalle) values ('rápida: sin correo solo mientras faltan datos', m = 'no', m);
+  insert into appointments (org_id, customer_id, doctor_id, appointment_date, status, type, service) values (o, k, d, now(), 'in_consulta', 'video', 'telesalud') returning id into a;
+  update tele_consults set estado = 'aceptada', doctor_id = d, appointment_id = a where id = c;
+  insert into t_res (prueba, ok) select 'rápida: la llamada no exige los datos', estado = 'aceptada' and datos_pendientes from tele_consults where id = c;
+  begin insert into prescriptions (org_id, customer_id, doctor_id, appointment_id, patient_name, doctor_name, medication, prescription_date) values (o, k, d, a, 'x', 'x', 'x', current_date); m := 'pasó'; exception when others then m := sqlerrm; end;
+  insert into t_res (prueba, ok, detalle) values ('rápida: receta sin edad ni sexo se rechaza', m like 'Captura la edad y el sexo%', m);
+  update tele_consults set edad_referida = 40 where id = c; update customers set sexo = 'M' where id = k;
+  begin insert into prescriptions (org_id, customer_id, doctor_id, appointment_id, patient_name, doctor_name, medication, prescription_date) values (o, k, d, a, 'x', 'x', 'x', current_date); m := 'pasó'; exception when others then m := sqlerrm; end;
+  insert into t_res (prueba, ok, detalle) values ('rápida: con edad y sexo se emite', m = 'pasó', m);
+  update tele_consults set menor_at = now() where id = c;
+  begin update prescriptions set signature = 'x' where customer_id = k; m := 'pasó'; exception when others then m := sqlerrm; end;
+  insert into t_res (prueba, ok, detalle) values ('rápida: menor sin tutor, no se firma', m like 'El paciente es menor de edad%', m);
+  begin update tele_consults set edad_referida = 17 where id = c; m := 'pasó'; exception when check_violation then m := 'no'; end;
+  insert into t_res (prueba, ok, detalle) values ('rápida: edad de menor no se guarda', m = 'no', m);
+  insert into t_res (prueba, ok) select 'planes: columnas en la nota y en el cierre automático', count(*) = 2 and (select prosrc like '%planAlimentacion%' and prosrc like '%planEjercicio%' from pg_proc where proname = 'finalize_expired_consulta_drafts') from information_schema.columns where table_schema = 'public' and table_name = 'consulta_notes' and column_name in ('plan_alimentacion', 'plan_ejercicio');
+end $$;
 select n, prueba, ok, detalle from t_res order by ok, n;
 rollback;

@@ -318,6 +318,9 @@ function build() {
     assetVersion[f] = hash(src);
   }
 
+  // Daily's library for the patient's call, served by us (telesalud.js loads it when a call opens).
+  fs.copyFileSync(path.join(DIST, '..', 'node_modules/@daily-co/daily-js/dist/daily.js'), path.join(DIST, 'sitio', 'daily.js'));
+
   const footer = read('partials/footer.html');
   MOBILE_CSS = read('assets/mobile.css').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s*\n\s*/g, '\n').trim() + '\n';
   const built = [];

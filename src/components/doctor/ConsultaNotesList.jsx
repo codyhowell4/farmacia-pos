@@ -203,6 +203,8 @@ const ConsultaNotesList = ({ customer }) => {
 
                 <Section label="Pronóstico">{note.pronostico}</Section>
                 <Section label="Plan">{note.plan}</Section>
+                <Section label="Plan de alimentación">{note.plan_alimentacion}</Section>
+                <Section label="Plan de ejercicio">{note.plan_ejercicio}</Section>
               </div>
 
               <Button

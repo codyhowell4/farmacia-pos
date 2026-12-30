@@ -25,6 +25,7 @@ import PrintablePrescription from './PrintablePrescription';
 import { downloadPrescriptionPDF } from '@/lib/pdf';
 import { tryAutoSignReceta } from '@/lib/efirma';
 import { tele } from '@/lib/telesalud';
+import DatosBasicos, { faltaBasico } from './DatosBasicos';
 import SeguimientoCampo, { enCdmx } from './SeguimientoCampo';
 import { toast } from 'sonner';
 
@@ -96,7 +97,7 @@ const mergeVitals = (stored) => {
 // doesn't block the page behind it and only closes with its own buttons.
 const MENOS_COMUNES = [['temperatura', 'Temperatura'], ['ta', 'Presión (T/A)'], ['fc', 'Frec. cardiaca'], ['fr', 'Frec. respiratoria'], ['so2', 'Oxígeno (SO2%)'], ['glicemia', 'Glicemia']];
 const VIGENCIAS = [['30', '30 días'], ['60', '60 días'], ['90', '90 días'], ['180', '6 meses']];
-const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConsents, docked = false, ubicacionPaciente = '' }) => {
+const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConsents, docked = false, ubicacionPaciente = '', enVivo = null, planesPaquete = null, onDatos }) => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [saving, setSaving] = useState(false);
@@ -107,6 +108,9 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
   const [cie10, setCie10] = useState([]);
   const [pronostico, setPronostico] = useState('');
   const [plan, setPlan] = useState('');
+  // Telesalud packages that include them: part of the note, emailed to the patient
+  const [planAlimentacion, setPlanAlimentacion] = useState('');
+  const [planEjercicio, setPlanEjercicio] = useState('');
   // Explicit negations — a section is content OR its declared negation
   const [noExploracion, setNoExploracion] = useState(false);
   const [noResultados, setNoResultados] = useState(false);
@@ -143,6 +147,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
   const draftLoadedRef = useRef(false);
   // Telesalud: values known before the visit, less common vitals and follow-up
   const [conocidos, setConocidos] = useState(null);
+  const [fichaTele, setFichaTele] = useState(null);
   const [masSignos, setMasSignos] = useState(false);
   const [seguimiento, setSeguimiento] = useState({ fecha: '', hora: '' });
   const [citaSeguimiento, setCitaSeguimiento] = useState(null);
@@ -172,6 +177,9 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
     setCie10([]);
     setPronostico('');
     setPlan('');
+    setPlanAlimentacion('');
+    setPlanEjercicio('');
+    setFichaTele(null);
     setNoExploracion(false);
     setNoResultados(false);
     setNoVitals(false);
@@ -207,6 +215,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
       tele('dr_ficha', { cita: appointment.id }).then((f) => {
         const k = { edad: f.paciente?.edad, height_cm: f.talla?.valor, weight_kg: f.peso?.valor };
         setConocidos(k);
+        setFichaTele(f);
         if (appointment.status !== 'completed') {
           setVitals((prev) => Object.fromEntries(Object.entries(prev).map(([c, v]) => [c, String(v ?? '').trim() || k[c] == null ? v : String(k[c])])));
         }
@@ -264,6 +273,8 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
           setCie10(Array.isArray(p.cie10) ? p.cie10 : []);
           setPronostico(p.pronostico || '');
           setPlan(p.plan || '');
+          setPlanAlimentacion(p.planAlimentacion || '');
+          setPlanEjercicio(p.planEjercicio || '');
           setNoExploracion(!!p.noExploracion);
           setNoResultados(!!p.noResultados);
           setNoVitals(!!p.noVitals);
@@ -303,6 +314,8 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
           setDiagnostico(latest.diagnostico || '');
           setPronostico(latest.pronostico || '');
           setPlan(latest.plan || '');
+          setPlanAlimentacion(latest.plan_alimentacion || '');
+          setPlanEjercicio(latest.plan_ejercicio || '');
           setCie10(Array.isArray(latest.cie10_codes) ? latest.cie10_codes : []);
           if (latest.vitals?._negated) {
             setNoVitals(true);
@@ -364,7 +377,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
     padecimiento, exploracion, resultados, diagnostico, cie10, pronostico, plan,
     noExploracion, noResultados, noVitals, vitals,
     medications, rxIndicaciones, teleLocation, teleIdentity,
-    ...(isTelesalud ? { seguimiento } : {}),
+    ...(isTelesalud ? { seguimiento, planAlimentacion, planEjercicio } : {}),
     modality: isVideoVisit ? 'video' : 'in_person',
   });
 
@@ -372,7 +385,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
   // capture / patient history, so checking them would create a borrador for
   // every dialog that is merely opened and closed.
   const draftHasContent = () =>
-    [padecimiento, exploracion, resultados, diagnostico, pronostico, plan, teleLocation, rxIndicaciones]
+    [padecimiento, exploracion, resultados, diagnostico, pronostico, plan, planAlimentacion, planEjercicio, teleLocation, rxIndicaciones]
       .some(v => (v || '').trim())
     || cie10.length > 0
     || noExploracion || noResultados || noVitals
@@ -396,7 +409,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
     }, 1500);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, appointment?.id, user?.id, padecimiento, exploracion, resultados, diagnostico, cie10, pronostico, plan, noExploracion, noResultados, noVitals, vitals, medications, rxIndicaciones, teleLocation, teleIdentity, seguimiento]);
+  }, [open, appointment?.id, user?.id, padecimiento, exploracion, resultados, diagnostico, cie10, pronostico, plan, planAlimentacion, planEjercicio, noExploracion, noResultados, noVitals, vitals, medications, rxIndicaciones, teleLocation, teleIdentity, seguimiento]);
 
   // «Guardar progreso»: persist the borrador and close — the cita stays
   // En consulta and «Continuar consulta» reopens everything as left.
@@ -427,9 +440,26 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
 
   // ── Receta gates (shared by "Guardar y terminar" and "Guardar e imprimir") ──
 
+  // Telesalud, live (TeleLlamada refreshes it) or as loaded with the record
+  const datosTele = enVivo || fichaTele;
+  const esRapida = isTelesalud && !!datosTele?.rapida; // came in with name, phone and one box
+  const planesTele = planesPaquete || fichaTele?.planes || {};
+  const conPlan = { alimentacion: isTelesalud && (planesTele.alimentacion || !!planAlimentacion), ejercicio: isTelesalud && (planesTele.ejercicio || !!planEjercicio) };
+  const basicosGuardados = ({ edad, sexo }) => {
+    setFichaTele((f) => (f ? { ...f, menor: false, paciente: { ...f.paciente, edad, sexo } } : f));
+    setVitals((v) => ({ ...v, edad: String(edad) }));
+    onDatos?.();
+  };
+
   // LGS 42 Bis + LGS 245-255: cédula, dosis/vía/frecuencia completas, y
   // ningún controlado (esos van en receta foliada COFEPRIS, nunca aquí).
   const validateRecetaMeds = (validMeds) => {
+    if (isTelesalud) {
+      if (!datosTele) { toast.error('Espera un momento: estamos cargando los datos del paciente.'); return false; }
+      const falta = faltaBasico(datosTele.paciente);
+      if (falta) { toast.error(`Falta ${falta} del paciente. Captúralo arriba antes de emitir la receta.`); return false; }
+      if (esRapida && datosTele.datos_pendientes && (datosTele.menor || (vitals.edad && Number(vitals.edad) < 18))) { toast.error('El paciente es menor de edad y no hay un tutor registrado. No se puede emitir la receta.'); return false; }
+    }
     if (!doctorProfile?.license_number?.trim()) {
       toast.error('Capture su cédula profesional en su perfil antes de emitir recetas (LGS 42 Bis).');
       return false;
@@ -456,7 +486,9 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
   // R2-35: the required consent documents must be signed before any nota or receta
   const checkConsentsGate = async () => {
     try {
-      const missing = await hasAllConsentsSigned(appointment.customer_id);
+      let missing = await hasAllConsentsSigned(appointment.customer_id);
+      // «Ver doctor ahora»: teleconsulta and privacy were accepted before the call; the other two come in the form after it
+      if (esRapida && datosTele.datos_pendientes) missing = missing.filter((t) => ['privacidad', 'teleconsulta'].includes(t));
       if (missing.length > 0) {
         setMissingConsents(missing);
         return false;
@@ -507,10 +539,12 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
       const texto = `Vigencia de la receta: hasta el ${hasta.toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })}.`;
       vigencia = { expires_at: localDateString(hasta), indicaciones: [rxIndicaciones.trim(), texto].filter(Boolean).join('\n') };
     }
+    // The patient may have completed their full name after this window was opened
+    const alDia = isTelesalud ? await getCustomerById(appointment.customer_id).catch(() => null) : null;
     const createdRx = await createDoctorPrescription({
       customer_id: appointment.customer_id,
       appointment_id: appointment.id,
-      patient_name: patientName,
+      patient_name: alDia?.full_name || patientName,
       patient_curp: appointment?.customers?.curp || null,
       doctor_name: doctorName,
       doctor_license_number: doctorProfile?.license_number || '',
@@ -533,7 +567,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
         duration: m.duration.trim() || null,
         notes: m.notes.trim() || null,
       })),
-      edad: vitals.edad ? parseInt(vitals.edad) : null,
+      edad: vitals.edad ? parseInt(vitals.edad) : isTelesalud ? datosTele?.paciente?.edad ?? null : null,
       temperatura: vitals.temperatura.trim() || null,
       ta: vitals.ta.trim() || null,
       fc: vitals.fc.trim() || null,
@@ -556,7 +590,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
     // Auto-sign with the doctor's stored e.firma when the session is unlocked
     let previewRx = createdRx;
     try {
-      const signed = await tryAutoSignReceta(createdRx, appointment?.customers, doctorProfile, user.id);
+      const signed = await tryAutoSignReceta(createdRx, alDia || appointment?.customers, doctorProfile, user.id);
       if (signed) {
         toast.success('Receta firmada electrónicamente con tu e.firma');
         // Refetch so the preview shows the signature + verification QR
@@ -627,6 +661,8 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
       toast.error('Agenda la cita de seguimiento para poder guardar la nota');
       return;
     }
+    const sinPlan = [conPlan.alimentacion && !planAlimentacion.trim() && 'el plan de alimentación', conPlan.ejercicio && !planEjercicio.trim() && 'el plan de ejercicio'].filter(Boolean).join(' y ');
+    if (sinPlan && planesTele.pagado && !skipHistoriaGate && !window.confirm(`El paciente ya pagó un paquete que incluye ${sinPlan}. ¿Guardar la nota sin escribirlo? Podrás agregarlo después en una nueva versión de la nota y le llegará por correo.`)) return;
     const validMeds = medications.filter(m => m.medication.trim());
     if (validMeds.length > 0 && hasCustomer && !validateRecetaMeds(validMeds)) return;
     if (!appointment?.id || !user?.id) return;
@@ -669,6 +705,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
         cie10_codes: cie10,
         pronostico: pronostico.trim(),
         plan: plan.trim(),
+        ...(isTelesalud ? { plan_alimentacion: planAlimentacion.trim() || null, plan_ejercicio: planEjercicio.trim() || null } : {}),
         modality: isVideoVisit ? 'video' : 'in_person',
         tele_patient_location: isVideoVisit ? teleLocation.trim() : null,
         tele_identity_verified: isVideoVisit ? true : false,
@@ -685,6 +722,9 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
       if (validMeds.length > 0 && hasCustomer) {
         createdRx = await createAndSignReceta(validMeds, doctorName, allergyOverride);
       }
+
+      // A new version may bring plans the patient has not received (nothing new, nothing sent)
+      if (isTelesalud && alreadyCompleted) tele('dr_planes', { cita: appointment.id }).then((r) => { if (r.enviado) toast.success('Le enviamos lo nuevo al paciente por correo'); }).catch((err) => console.error('dr_planes failed:', err));
 
       // The note is final — the borrador has served its purpose
       deleteConsultaDraft(appointment.id)
@@ -879,6 +919,7 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
             </Label>
             {isTelesalud ? (
               <div className="space-y-2">
+                {esRapida && datosTele.datos_pendientes && <DatosBasicos key={`${datosTele.paciente?.edad}${datosTele.paciente?.sexo}`} cita={appointment.id} p={datosTele.paciente} menor={datosTele.menor} onGuardado={basicosGuardados} />}
                 <div className="grid grid-cols-3 gap-2">
                   {[['edad', 'Edad'], ['height_cm', 'Talla (cm)'], ['weight_kg', 'Peso (kg)']].map(([k, t]) => (
                     <label key={k} className="text-xs text-slate-600">{t}<Input className="mt-1" inputMode="decimal" value={vitals[k]} onChange={setVital(k)} /></label>
@@ -953,12 +994,23 @@ const PostVisitDialog = ({ open, onOpenChange, appointment, onSaved, onGoToConse
             />
           </div>
 
+          {/* Plans promised by the package: saved in the note, emailed when the visit ends */}
+          {(conPlan.alimentacion || conPlan.ejercicio) && (
+            <div className="space-y-3 rounded-lg border border-[#1E2A8A]/30 bg-[#1E2A8A]/5 p-3" data-planes>
+              <p className="text-sm font-semibold text-[#141B5E]">Planes del paquete</p>
+              <p className="text-xs text-slate-600">Quedan en el expediente y le llegan al paciente por correo al terminar. Escríbelos para que los entienda sin ayuda.</p>
+              {conPlan.alimentacion && <div className="space-y-1"><Label htmlFor="plan-alimentacion">Plan de alimentación</Label><Textarea id="plan-alimentacion" placeholder={'Desayuno: …\nComida: …\nCena: …\nEvitar: …'} rows={6} maxLength={8000} value={planAlimentacion} onChange={(e) => setPlanAlimentacion(e.target.value)} /></div>}
+              {conPlan.ejercicio && <div className="space-y-1"><Label htmlFor="plan-ejercicio">Plan de ejercicio</Label><Textarea id="plan-ejercicio" placeholder={'Días por semana: …\nActividad y duración: …\nCuándo parar: …'} rows={6} maxLength={8000} value={planEjercicio} onChange={(e) => setPlanEjercicio(e.target.value)} /></div>}
+            </div>
+          )}
+
           {/* Teleconsulta (NOM-027) — required for video citas */}
           {isVideoVisit && (
             <div className="space-y-3 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3">
               <p className="text-sm font-semibold text-indigo-800">Teleconsulta</p>
               <div className="space-y-2">
                 <Label>Ubicación declarada del paciente durante la consulta *</Label>
+                {esRapida && datosTele.datos_pendientes && <p className="text-xs text-slate-600">No se le pidió antes de la llamada: pregúntale en qué colonia y ciudad está, por si hay una emergencia.</p>}
                 <Input
                   placeholder="Ej. Guadalajara, Jalisco (domicilio particular)"
                   value={teleLocation}

@@ -1,6 +1,6 @@
 // Orders, payments, renewals and the post-visit email. Shared by the patient,
 // doctor, admin and cron handlers.
-import { ajustes, correo, db, enlacePaciente, esc, exige, Falla, fechaDia, hoyMx, J, ok, pesos, plano, stripe, sumaDias } from './lib.ts';
+import { ajustes, correo, db, enlacePaciente, esc, exige, Falla, fechaDia, hoyMx, J, ok, pesos, plano, sha256, stripe, sumaDias } from './lib.ts';
 import { anularPendiente } from './paciente.ts';
 
 export const vigencia = (rx: J) => (rx.expires_at || sumaDias(rx.prescription_date, 30)) as string;
@@ -16,6 +16,18 @@ export const articulosPaquete = async (paqueteId: string): Promise<J[]> =>
 
 // Consultation and plans only: nothing to pack, ship or prescribe.
 export const esServicio = (o: J) => ['paquete', 'renovacion'].includes(o.tipo) && !(o.renglones || []).length;
+export const ENTREGA_48 = 'Tus productos llegan en las próximas 48 horas, normalmente antes';
+// Something to pack and ship: not a lab order, not a consultation-and-plans package.
+export const llevaProductos = (o: J) => o.tipo !== 'laboratorio' && !esServicio(o);
+// Which plans a package promises, read from its own list of contents.
+export const planesDe = (incluye: unknown) => { const t = (Array.isArray(incluye) ? incluye : []).map(plano).join(' ; '); return { alimentacion: /plan de (alimentacion|dieta|nutricion)/.test(t), ejercicio: /plan de (ejercicio|entrenamiento)/.test(t) }; };
+export const conPlanes = (incluye: unknown) => Object.values(planesDe(incluye)).some(Boolean);
+// The current note of a visit (notes are append-only: a new version points at the one it replaces).
+export const notaVigente = async (cita: string | null): Promise<J | null> => {
+  if (!cita) return null;
+  const l = ok(await db.from('consulta_notes').select('id,replaces_id,plan_alimentacion,plan_ejercicio,author_name,created_at').eq('appointment_id', cita).order('created_at', { ascending: false })) as J[];
+  const viejas = new Set(l.map((x) => x.replaces_id)); return l.find((x) => !viejas.has(x.id)) || null;
+};
 const DIAS_REEMBOLSO = 7; // self-service refund window of a service package
 // Why a package cannot be sold right now (null = it can).
 export const problemaPaquete = (p: J, items: J[]): string | null => {
@@ -51,7 +63,7 @@ export const verPedido = async (o: J, s: J): Promise<J> => {
   const vence = rx ? vigencia(rx) : null;
   const pagable = abierto && (!o.prescription_id || rxValida(rx)) && (!!o.prescription_id || Date.now() - Date.parse(o.created_at) < 30 * 864e5);
   return {
-    id: o.id, folio: 'T-' + o.folio, tipo: o.tipo, servicio, con_receta: !!o.prescription_id, con_planes: o.oferta === 'peso' && ['paquete', 'renovacion'].includes(o.tipo), nombre: o.nombre, estado: o.estado, creado: o.created_at, consulta: o.consult_id,
+    id: o.id, folio: 'T-' + o.folio, tipo: o.tipo, servicio, con_receta: !!o.prescription_id, con_planes: ['paquete', 'renovacion'].includes(o.tipo) && conPlanes(paq?.incluye), con_productos: llevaProductos(o), nombre: o.nombre, estado: o.estado, creado: o.created_at, consulta: o.consult_id,
     renglones: (o.renglones || []).map((r: J) => ({ nombre: r.name, cantidad: r.cantidad, ...(o.tipo === 'paquete' || o.tipo === 'renovacion' ? {} : { precio: r.precio }) })),
     subtotal: Number(o.subtotal), envio: Number(o.envio), total: Number(o.total), cp: o.cp, direccion: o.direccion,
     paquete: paq ? { descripcion: paq.descripcion, incluye: paq.incluye, dias: paq.dias, cadena_frio: paq.cadena_frio } : null,
@@ -75,7 +87,7 @@ export const opcionRenovacion = (o: J, paq: J, vence: string | null, s: J) => {
     `Me avisarán por correo al menos 5 días antes de cada cobro. Puedo cancelar cuando quiera, sin costo y de inmediato, desde mi enlace o la aplicación.` };
 };
 
-export const prepararPago = async (o: J, b: J, email: string, ip: string): Promise<J> => {
+export const prepararPago = async (o: J, b: J, email: string | null, ip: string): Promise<J> => {
   const s = await ajustes();
   const v = await verPedido(o, s);
   exige(o.estado !== 'pagado', 'Este pedido ya está pagado.', 409, 'YA_PAGADO');
@@ -111,7 +123,7 @@ export const prepararPago = async (o: J, b: J, email: string, ip: string): Promi
     }
   }
   let cliente = o.stripe_customer_id;
-  if (renovar && !cliente) cliente = (await stripe('POST', 'customers', { email, 'metadata[origen]': 'telesalud' }, 'tele-cus-' + o.id)).id;
+  if (renovar && !cliente) cliente = (await stripe('POST', 'customers', { ...(email ? { email } : {}), 'metadata[origen]': 'telesalud' }, 'tele-cus-' + o.id)).id;
   const pi = await stripe('POST', 'payment_intents', {
     amount: String(Math.round(o.total * 100)), currency: 'mxn', 'allowed_payment_method_types[]': 'card',
     description: `Farmacia Apolo pedido T-${o.folio}`, 'metadata[tele_order]': o.id,
@@ -154,17 +166,21 @@ export const finalizarPago = async (o: J, pi: J): Promise<boolean> => {
 
 // "claim then send": the update decides who sends, so it is never sent twice.
 export const correoPago = async (id: string) => {
+  // No email yet (it is asked after the call): nothing is claimed, so it goes out as soon as there is one.
+  const { data: de } = await db.from('tele_orders').select('tele_consults!inner(email)').eq('id', id).maybeSingle();
+  if (!(de as J | null)?.tele_consults?.email) return;
   const { data: o } = await db.from('tele_orders').update({ correo_pago_at: new Date().toISOString() }).eq('id', id).eq('estado', 'pagado').is('correo_pago_at', null).select('*').maybeSingle();
   if (!o) return;
   const [{ data: c }, { count: videos }] = await Promise.all([
-    db.from('tele_consults').select('email').eq('id', o.consult_id).single(),
+    db.from('tele_consults').select('email,estado').eq('id', o.consult_id).single(),
     db.from('tele_videos').select('id', { count: 'exact', head: true }).eq('activo', true).eq('oferta', o.oferta).or(`package_id.is.null${o.package_id ? `,package_id.eq.${o.package_id}` : ''}`),
   ]);
   const p = [`Recibimos tu pago de ${pesos(o.total)} MXN (pedido T-${o.folio}).`];
   if (o.tipo === 'laboratorio') p.push('Preséntate en nuestra sucursal de Cometa 4, San Antonio Zomeyucan, con tu número de pedido para tomar tus estudios.');
   else if (esServicio(o)) p.push('Tu paquete incluye tu consulta médica mensual y tus planes. No hay envío ni necesitas dar una dirección.');
-  else p.push(o.direccion ? 'Estamos preparando tu pedido. Te avisaremos por correo cuando salga a tu domicilio.' : 'Falta tu dirección de entrega: agrégala para que podamos enviarlo.');
-  if (o.oferta === 'peso' && ['paquete', 'renovacion'].includes(o.tipo)) p.push('Tu médico te enviará tu plan de alimentación y tu plan de ejercicio por Mensajes, en este mismo enlace.');
+  else p.push(`${ENTREGA_48}.`, o.direccion ? 'Estamos preparando tu pedido. Te avisaremos por correo cuando salga a tu domicilio.' : 'Falta tu dirección de entrega: agrégala para que podamos enviarlo.');
+  const { data: paq } = o.package_id ? await db.from('tele_packages').select('incluye').eq('id', o.package_id).single() : { data: null };
+  if (['paquete', 'renovacion'].includes(o.tipo) && conPlanes(paq?.incluye)) p.push(o.tipo === 'renovacion' ? 'Tu médico escribirá tus planes en tu consulta de este mes y te llegarán por correo.' : c?.estado === 'completada' ? 'Los planes que escriba tu médico te llegan por correo y los encuentras en tu enlace.' : 'Tu médico escribirá tus planes en tu consulta. Te llegarán por correo al terminar.');
   if (o.renovar) p.push('Activaste la renovación automática. Te avisaremos al menos 5 días antes de cada cobro y puedes cancelarla cuando quieras desde tu enlace.');
   if (videos) p.push('En tu enlace también encontrarás videos de orientación para tu tratamiento.');
   p.push(esServicio(o) ? `Si cambias de opinión, puedes pedir la devolución completa dentro de los ${DIAS_REEMBOLSO} días después de tu pago.` : 'Si cambias de opinión, te devolvemos el total mientras tu pedido no haya salido de la farmacia. Después del envío no hay devoluciones en medicamentos.');
@@ -206,22 +222,38 @@ export const htmlReceta = (rx: J) => `<div style="border:1px solid #E3E8F2;borde
 ${(rx.medications || []).map((m: J) => `<p style="margin:0 0 8px;font-size:15px;line-height:1.5"><strong>${esc(m.medication)}</strong><br>${esc([m.dosage, m.via, m.frequency, m.duration].filter(Boolean).join(' · '))}</p>`).join('')}
 ${rx.indicaciones ? `<p style="margin:8px 0 0;font-size:15px;line-height:1.5"><strong>Indicaciones:</strong> ${esc(rx.indicaciones)}</p>` : ''}</div>`;
 
-// Prescription + payment link. forzar = the patient asked for it explicitly.
+export const htmlPlanes = (n: J | null) => ([['Tu plan de alimentación', n?.plan_alimentacion], ['Tu plan de ejercicio', n?.plan_ejercicio]] as [string, string | null][]).filter(([, x]) => x)
+  .map(([t, x]) => `<div style="border:1px solid #E3E8F2;border-radius:12px;padding:16px;margin:0 0 14px"><p style="margin:0 0 8px;font-size:17px;font-weight:bold;color:#141B5E">${t}</p><p style="margin:0;font-size:15px;line-height:1.6">${esc(x).replace(/\r?\n/g, '<br>')}</p></div>`).join('');
+
+// Receta, plans and payment link, when the visit ends. Waits for the patient's email if it is still missing
+// (completarDatos calls it again), and goes out once more only if a receta or a plan is added later.
+// forzar = the patient asked for it explicitly.
 export const correoVisita = async (consultId: string, forzar = false): Promise<boolean> => {
-  let q = db.from('tele_consults').update({ correo_visita_at: new Date().toISOString() }).eq('id', consultId).not('appointment_id', 'is', null);
-  if (!forzar) q = q.is('correo_visita_at', null).eq('estado', 'completada');
-  const { data: c } = await q.select('*').maybeSingle();
-  if (!c) return false;
-  const [rxs, { data: med }, { data: pend }] = await Promise.all([
-    recetasDe([c.appointment_id]),
+  const { data: c } = await db.from('tele_consults').select('*').eq('id', consultId).maybeSingle();
+  if (!c?.appointment_id || !c.email || (!forzar && c.estado !== 'completada')) return false;
+  const [rxs, nota] = await Promise.all([recetasDe([c.appointment_id]), notaVigente(c.appointment_id)]);
+  const planes = [nota?.plan_alimentacion, nota?.plan_ejercicio].filter(Boolean).join('\n\n');
+  const lleva = { recetas: rxs.map((r) => r.id).sort(), planes: planes ? await sha256(planes) : '' };
+  const antes: { recetas: string[]; planes: string } | null = c.correo_visita_contenido ? JSON.parse(c.correo_visita_contenido) : null;
+  const rxNueva = !!antes && lleva.recetas.some((x) => !antes.recetas.includes(x)), planNuevo = !!antes && !!lleva.planes && lleva.planes !== antes.planes;
+  if (!forzar && c.correo_visita_at && !rxNueva && !planNuevo) return false;
+  let q = db.from('tele_consults').update({ correo_visita_at: new Date().toISOString(), correo_visita_contenido: JSON.stringify(lleva) }).eq('id', c.id);
+  if (!forzar) q = c.correo_visita_at ? q.eq('correo_visita_at', c.correo_visita_at) : q.is('correo_visita_at', null);
+  if (!(await q.select('id').maybeSingle()).data) return false; // another call is sending it
+  const [{ data: med }, { data: pend }] = await Promise.all([
     db.from('profiles').select('full_name').eq('id', c.doctor_id).single(),
     db.from('tele_orders').select('*').eq('consult_id', c.id).in('estado', ['recomendado', 'por_pagar', 'rechazado']).order('created_at', { ascending: false }).limit(1).maybeSingle(),
   ]);
-  const p = [`Gracias por tu consulta con ${med?.full_name || 'nuestro médico'}.`];
+  const soloPlan = planNuevo && !rxNueva && !forzar;
+  const p = [soloPlan ? `${med?.full_name || 'Tu médico'} escribió o actualizó tus planes.` : `Gracias por tu consulta con ${med?.full_name || 'nuestro médico'}.`];
   if (rxs.length) p.push('Aquí está tu receta con la firma electrónica de tu médico. Ábrela desde el botón para descargarla o imprimirla.');
-  else p.push('En tu enlace puedes ver el resumen de tu atención y escribirle a tu médico.');
+  else if (!planes) p.push('En tu enlace puedes ver el resumen de tu atención y escribirle a tu médico.');
+  if (planes) p.push('Abajo están los planes que tu médico escribió para ti. Si algo te hace sentir mal, deja de hacerlo y escríbele a tu médico; en una emergencia llama al 911.');
   if (pend?.prescription_id && rxs.length) p.push(`Tu médico te recomendó ${pend.nombre}. Si lo decides después, puedes pedirlo desde tu enlace mientras tu receta esté vigente (hasta el ${fechaDia(vigencia(rxs[0]))}).`);
   else if (pend?.tipo === 'paquete' && !pend.prescription_id) p.push(`Tu médico te recomendó ${pend.nombre}. Si lo decides después, puedes contratarlo desde tu enlace en los próximos 30 días.`);
   else if (rxs.length) p.push('También puedes pedir tus medicamentos a domicilio en la Ciudad de México o surtir tu receta en la farmacia que prefieras.');
-  return await correo(c.email, 'Tu consulta en Farmacia Apolo', { titulo: rxs.length ? 'Tu receta está lista' : 'Gracias por tu consulta', parrafos: p, html: rxs.map(htmlReceta).join(''), boton: ['Abrir mi consulta', await enlacePaciente(c.id, rxs.length ? 'recetas' : pend?.tipo === 'paquete' ? 'paquetes' : '')] });
+  const bien = await correo(c.email, soloPlan ? 'Tus planes de Farmacia Apolo' : 'Tu consulta en Farmacia Apolo', { titulo: soloPlan ? 'Tus planes están listos' : rxs.length ? 'Tu receta está lista' : 'Gracias por tu consulta', parrafos: p, html: rxs.map(htmlReceta).join('') + htmlPlanes(nota), boton: ['Abrir mi consulta', await enlacePaciente(c.id, rxs.length ? 'recetas' : planes || pend?.tipo === 'paquete' ? 'paquetes' : '')] });
+  // The mail provider refused it: put it back so the maintenance job tries again.
+  if (!bien && !forzar) await db.from('tele_consults').update({ correo_visita_at: c.correo_visita_at, correo_visita_contenido: c.correo_visita_contenido }).eq('id', c.id);
+  return bien;
 };

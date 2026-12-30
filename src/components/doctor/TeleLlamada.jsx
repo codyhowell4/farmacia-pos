@@ -11,6 +11,7 @@ import { tele, pesos } from '@/lib/telesalud';
 import PostVisitDialog from './PostVisitDialog';
 import SignRecetaButton from './SignRecetaButton';
 import FichaTele, { SEXO } from './FichaTele';
+import DatosBasicos, { faltaBasico } from './DatosBasicos';
 import PaquetesTele from './PaquetesTele';
 import PatientWorkspace from './PatientWorkspace';
 
@@ -55,7 +56,8 @@ const TeleLlamada = () => {
   useEffect(() => { if (abierta) setConVideo(true); }, [abierta]);
 
   const estadoConsulta = d?.consulta?.estado;
-  useEffect(() => { if (estadoConsulta) tele('dr_ficha', { consulta: consultaId }).then(setFicha).catch((e) => toast.error(e.message)); }, [consultaId, estadoConsulta]);
+  const completo = d?.consulta?.datos_pendientes === false; // their form arrived: refresh email, birth date and consents
+  useEffect(() => { if (estadoConsulta) tele('dr_ficha', { consulta: consultaId }).then(setFicha).catch((e) => toast.error(e.message)); }, [consultaId, estadoConsulta, completo]);
   const citaId = d?.consulta?.cita;
   const cliente = cita?.customer_id;
   const revisarRecetas = useCallback(async () => {
@@ -107,13 +109,14 @@ const TeleLlamada = () => {
       if (lineas.current.length) await tele('dr_transcripcion', { consulta: consultaId, lineas: lineas.current }).catch(() => toast.error('No se pudo guardar la transcripción'));
       await revisarRecetas();
       await tele('dr_terminada', { consulta: consultaId });
-      toast.success('Consulta terminada. El paciente recibirá su receta por correo.');
+      toast.success(d?.consulta?.sin_correo ? 'Consulta terminada. Su receta y sus planes le llegarán en cuanto deje su correo.' : 'Consulta terminada. El paciente recibirá su receta por correo.');
     } catch (e) { toast.error(e.message); } finally { terminando.current = false; actualizar(); cargar(); }
   };
 
   if (error && !d) return <div className="bg-white rounded-xl border p-6"><p className="text-slate-800">{error}</p><Button className="mt-4" onClick={() => navigate('/doctor/telesalud')}>Volver a Telesalud</Button></div>;
   const c = d?.consulta;
   const activa = c?.estado === 'aceptada';
+  const faltaRx = c?.rapida && c.datos_pendientes ? (c.menor ? 'un tutor: el paciente es menor de edad' : faltaBasico(c.paciente)) : '';
   const juntos = c?.en_llamada === true; // the server refuses recommendations otherwise
   const pagado = d?.pedidos?.some((p) => p.tipo === 'paquete' && p.estado === 'pagado');
 
@@ -133,19 +136,21 @@ const TeleLlamada = () => {
             {activa && <Button className="h-12 bg-[#1E2A8A] hover:bg-[#141B5E]" disabled={!cita} onClick={() => setNota(true)}><FileText className="w-4 h-4 mr-2" /> Nota y receta</Button>}
             {cliente && <Button variant="outline" className="h-12" onClick={() => setExpediente('consulta')}><FolderOpen className="w-4 h-4 mr-2" /> Abrir expediente</Button>}
             {activa && firmadas === 0 && !c.paciente_conectado && <Button variant="ghost" className="h-12 text-slate-600" onClick={() => window.confirm('¿Cerrar la consulta porque el paciente no se conectó? No genera pago.') && accion('no', async () => { await tele('dr_no_llego', { consulta: consultaId }); actualizar(); navigate('/doctor/telesalud'); })}><UserX className="w-4 h-4 mr-2" /> No se conectó</Button>}
+            {activa && firmadas === 0 && c.menor && <Button variant="ghost" className="h-12 text-slate-600" onClick={() => window.confirm('¿Cerrar la consulta porque es menor de edad y no hay tutor? No genera pago. La farmacia ya recibió el aviso para llamar.') && accion('no', async () => { await tele('dr_no_llego', { consulta: consultaId }); actualizar(); navigate('/doctor/telesalud'); })}><UserX className="w-4 h-4 mr-2" /> Cerrar: es menor de edad</Button>}
             {c && !activa && <Button className="h-12" onClick={() => navigate('/doctor/telesalud')}>Volver a Telesalud</Button>}
           </div>
         </div>
         <div className={`space-y-4 ${lado ? 'xl:max-w-[calc(50vw-204px)]' : 'xl:col-span-2'}`}>
           {sinFirmar.map((rx) => (
             <section key={rx.id} className="rounded-xl border border-amber-300 bg-amber-50 p-4 flex flex-wrap items-center gap-3"><p className="flex-1 text-sm text-amber-900 min-w-[180px]">La receta {rx.prescription_number} no está firmada. El paciente no la verá hasta que la firmes.</p>
-              <SignRecetaButton prescription={rx} customer={rx.customers} onSigned={async () => { await getPrescriptionById(rx.id).catch(() => {}); revisarRecetas(); cargar(); if (!activa) tele('dr_terminada', { consulta: consultaId }).catch(() => {}); }} /></section>
+              {faltaRx ? <p className="text-sm font-medium text-amber-900">Para firmarla falta {faltaRx}.</p> : <SignRecetaButton prescription={rx} customer={rx.customers} onSigned={async () => { await getPrescriptionById(rx.id).catch(() => {}); revisarRecetas(); cargar(); if (!activa) tele('dr_terminada', { consulta: consultaId }).catch(() => {}); }} />}</section>
           ))}
+          {c?.rapida && c.datos_pendientes && c.cita && <DatosBasicos key={`${c.paciente.edad}${c.paciente.sexo}`} cita={c.cita} p={c.paciente} menor={c.menor} onGuardado={cargar} />}
           {c && <FichaTele c={c} f={ficha} />}
           {(d?.pedidos || []).filter((p) => PEDIDO[p.estado]).map((p) => (
             <section key={p.id} aria-live="polite" className="bg-white rounded-xl border border-slate-200 p-4 flex items-center gap-3">
               {p.estado === 'pagado' ? <CheckCircle2 className="w-6 h-6 text-emerald-600" /> : <Clock3 className="w-6 h-6 text-amber-600" />}
-              <p className="flex-1 text-sm"><b>{p.nombre}</b> · {pesos(p.total)}<span className={`block font-semibold ${PEDIDO[p.estado][1]}`}>{PEDIDO[p.estado][0]}</span>{p.estado === 'pagado' && p.con_planes && <span className="block text-slate-700">Envíale su plan de alimentación y su plan de ejercicio en Telesalud, Mensajes. Agenda su próxima consulta a 1 mes en la nota.</span>}</p>
+              <p className="flex-1 text-sm"><b>{p.nombre}</b> · {pesos(p.total)}<span className={`block font-semibold ${PEDIDO[p.estado][1]}`}>{PEDIDO[p.estado][0]}</span>{p.estado === 'pagado' && p.con_planes && <span className="block text-slate-700">Escribe sus planes en la nota: le llegan por correo al terminar. Agenda su próxima consulta a 1 mes en la nota.</span>}</p>
             </section>
           ))}
           {activa && !pagado && <PaquetesTele paq={paq} juntos={juntos} ocupado={ocupado} onRecomendar={recomendar} />}
@@ -157,7 +162,7 @@ const TeleLlamada = () => {
           </Caja>}
         </div>
       </div>
-      {cita && <PostVisitDialog docked open={nota} onOpenChange={setNota} appointment={cita} ubicacionPaciente={c?.seguimiento ? '' : c?.ubicacion || ''} onSaved={terminada} onGoToConsents={() => setExpediente('consent')} />}
+      {cita && <PostVisitDialog docked open={nota} onOpenChange={setNota} appointment={cita} ubicacionPaciente={c?.seguimiento ? '' : c?.ubicacion || ''} enVivo={c?.cita ? c : null} planesPaquete={d?.planes} onDatos={cargar} onSaved={terminada} onGoToConsents={() => setExpediente('consent')} />}
       {/* Over the call, not instead of it: the video frame stays mounted and visible at the side */}
       <Dialog open={!!expediente && !!cliente} onOpenChange={(o) => { if (!o) setExpediente(''); }} modal={false}>
         <DialogContent className="max-w-none p-4 sm:p-6 shadow-2xl border-slate-300 bg-slate-50 content-start" aria-describedby={undefined}

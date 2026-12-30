@@ -1611,6 +1611,8 @@ window.FarmaciaAPI = (function () {
           cie10Codes:          Array.isArray(n.cie10_codes) ? n.cie10_codes : [],
           pronostico:          n.pronostico || '',
           plan:                n.plan || '',
+          planAlimentacion:    n.plan_alimentacion || '',
+          planEjercicio:       n.plan_ejercicio || '',
           replacesId:          n.replaces_id || null,
           createdAt:           n.created_at,
           source:              'supabase'

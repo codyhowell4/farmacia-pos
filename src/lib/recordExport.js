@@ -288,6 +288,8 @@ export const buildPatientRecordPdf = ({
       }
       if (n.pronostico) field('Pronóstico', n.pronostico);
       if (n.plan) field('Plan', n.plan);
+      if (n.plan_alimentacion) field('Plan de alimentación', n.plan_alimentacion);
+      if (n.plan_ejercicio) field('Plan de ejercicio', n.plan_ejercicio);
       if (n.signed_at) {
         field(
           'Firma electrónica',

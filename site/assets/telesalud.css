@@ -86,3 +86,6 @@ body.en-consulta .tc-hero>div{display:block}body.en-consulta .tc-hero .tc-form{b
 body:has(.ts-hoja:not([hidden])) .ck-banner{display:none}
 @media(max-width:350px){.ts-btn.ts-enorme{font-size:19px;padding:10px;min-height:64px}.ts-lema{font-size:15px}.ts-primero.ts-primero{gap:10px}.tc-hero .tc-form:has(.ts-primero){padding:12px 14px}}
 .ts h2[tabindex]:focus,.ts h2:focus{outline:none}
+.ts-escrito{white-space:pre-wrap;overflow-wrap:anywhere}
+.ts-video-falla{height:100%;display:grid;place-items:center;padding:24px;color:#fff;text-align:center}
+.ts-check a{display:inline;min-height:0;line-height:inherit}.ts-doc .ts-campo{margin-top:12px}

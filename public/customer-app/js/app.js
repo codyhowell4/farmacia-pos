@@ -11591,7 +11591,8 @@ async function renderPrescripciones() {
                 ${n.exploracionFisica ? `<div style="font-size: 0.8rem; color: #475569; margin-bottom: 0.5rem;"><strong style="color: #1a1a2e;">Exploración física:</strong> ${escapeHtml(n.exploracionFisica)}</div>` : ''}
                 ${n.pronostico ? `<div style="font-size: 0.8rem; color: #475569; margin-bottom: 0.5rem;"><strong style="color: #1a1a2e;">Pronóstico:</strong> ${escapeHtml(n.pronostico)}</div>` : ''}
                 ${n.plan ? `<div style="font-size: 0.8rem; color: #475569;"><strong style="color: #1a1a2e;">Plan:</strong> ${escapeHtml(n.plan)}</div>` : ''}
-                ${!n.exploracionFisica && !n.pronostico && !n.plan ? `<div style="font-size: 0.8rem; color: #94a3b8; font-style: italic;">Sin detalles adicionales.</div>` : ''}
+                ${[['Plan de alimentación', n.planAlimentacion], ['Plan de ejercicio', n.planEjercicio]].filter(x => x[1]).map(x => `<div style="font-size: 0.8rem; color: #475569; margin-top: 0.5rem; white-space: pre-wrap;"><strong style="color: #1a1a2e;">${x[0]}:</strong> ${escapeHtml(x[1])}</div>`).join('')}
+                ${!n.exploracionFisica && !n.pronostico && !n.plan && !n.planAlimentacion && !n.planEjercicio ? `<div style="font-size: 0.8rem; color: #94a3b8; font-style: italic;">Sin detalles adicionales.</div>` : ''}
               </div>
             </div>
           `).join('')}
