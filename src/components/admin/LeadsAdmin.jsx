@@ -15,7 +15,7 @@ const Caja = ({ titulo, children }) => <section className="bg-white rounded-xl b
 const Lead = ({ x, medicos, ahora, cargar }) => {
   const [nota, setNota] = useState(null); const [h, setH] = useState(null); const [ver, setVer] = useState(false);
   const hacer = async (accion, c, ok) => { try { await tele(accion, { lead: x.id, ...c }); toast.success(ok); setNota(null); setVer(false); } catch (e) { toast.error(e.message); } finally { await cargar(); } };
-  const dueno = (e) => { const m = e.target.value; if (m) hacer('ad_lead_asignar', { medico: m }, 'Lead asignado por 3 días'); else hacer('ad_lead_soltar', {}, 'Regresó a Disponibles'); };
+  const dueno = (e) => { const m = e.target.value; if (m) hacer('ad_lead_asignar', { medico: m }, 'Prospecto asignado por 3 días'); else hacer('ad_lead_soltar', {}, 'Regresó a Disponibles'); };
   const historia = async () => { if (ver) return setVer(false); setH(null); setVer(true); try { setH((await tele('ad_lead_historia', { lead: x.id })).historia); } catch (e) { toast.error(e.message); setVer(false); } };
   return <li className="flex flex-wrap items-start gap-x-6 gap-y-3 py-4"><LeadInfo x={x} contacto={<><a className="font-medium text-[#1E2A8A] hover:underline" href={`tel:+52${x.telefono}`}>{telBonito(x.telefono)}</a>{x.email && <span className="ml-3 break-all text-slate-600">{x.email}</span>}</>}>{ver && <div className="pt-2"><Historia h={h} /></div>}</LeadInfo>
     <div className="w-full text-sm sm:w-80">
@@ -35,7 +35,7 @@ const Subir = ({ cargar }) => {
   const archivo = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (/\.xlsx?$/i.test(f.name)) return toast.error('Guarda el archivo de Excel como CSV, o copia y pega las filas.'); const t = await leerArchivo(f); setTexto(t); await revisar(t); };
   const guardar = async () => { setVa(true); try { const { guardadas } = await tele('ad_leads_subir', { filas }); toast.success(`${guardadas} ${guardadas === 1 ? 'persona agregada' : 'personas agregadas'}. No se envió ningún correo ni mensaje.`); setR(null); setFilas(null); setTexto(''); await cargar(); } catch (e) { toast.error(e.message); } finally { setVa(false); } };
   const n = (k) => (r || []).filter((x) => k.includes(x.resultado)).length;
-  return <Caja titulo="Agregar una lista">{!r ? <>
+  return <Caja titulo="Agregar una lista de prospectos">{!r ? <>
     <p className="text-sm text-slate-600">Pega las filas desde Excel o sube un CSV con estas columnas: nombre, telefono, correo, motivo, origen, fecha. Solo nombre y teléfono son obligatorios. No se envía ningún correo ni mensaje.</p>
     <p className="mt-1 text-sm text-slate-600">Sube solo a personas que pidieron que las contactemos. Los participantes del Reto Apolo no van aquí.</p>
     <Textarea aria-label="Pega aquí las filas" rows={5} className="mt-3 font-mono text-xs" placeholder={'nombre,telefono,correo,motivo,origen,fecha'} value={texto} onChange={(e) => setTexto(e.target.value)} />
@@ -52,8 +52,8 @@ const LeadsAdmin = () => {
   useEffect(() => { cargar(); const t = setInterval(() => document.visibilityState === 'visible' && cargar(), 20000); return () => clearInterval(t); }, [cargar]);
   const f = filtrar((l || []).filter((x) => (e === '' ? x.estado !== 'no_interesa' : e === 'libres' ? !x.tomado_id && x.estado !== 'no_interesa' : e === 'tomados' ? !!x.tomado_id : e === 'sin' ? !x.estado : x.estado === e)), q);
   return <div className="space-y-4">
-    <Caja titulo={`Por llamar: no tienen cita${l ? ` (${l.filter((x) => x.estado !== 'no_interesa').length})` : ''}`}>
-      <p className="text-sm text-slate-600">Quienes dejaron sus datos en la página y no eligieron horario, más las listas que subas. Los médicos aprobados las ven en su menú Leads y las toman por 3 días. Aquí puedes asignar, cambiar o quitar al responsable.</p>
+    <Caja titulo={`Prospectos por llamar: no tienen cita${l ? ` (${l.filter((x) => x.estado !== 'no_interesa').length})` : ''}`}>
+      <p className="text-sm text-slate-600">Quienes dejaron sus datos en la página y no eligieron horario, más las listas que subas. Los médicos aprobados las ven en su menú Prospectos y las toman por 3 días, hasta 10 a la vez. Aquí puedes asignar (también si ya tiene 10), cambiar o quitar al responsable.</p>
       <div className="mt-3 flex flex-wrap gap-2"><select aria-label="Filtrar por estado" className="h-10 rounded-md border border-slate-300 bg-white px-2 text-sm" value={e} onChange={(x) => { setE(x.target.value); setN(50); }}><option value="">Todos por llamar</option><option value="libres">Disponibles</option><option value="tomados">Con responsable</option><option value="sin">Sin marcar</option>{OPCIONES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
         <div className="relative flex-1 min-w-[200px]"><Search className="absolute left-3 top-3 w-4 h-4 text-slate-500" /><Input aria-label="Buscar por nombre, celular o motivo" placeholder="Buscar" className="pl-9" value={q} onChange={(x) => setQ(x.target.value)} /></div></div>
       {!l ? <p className="mt-3 text-sm text-slate-500">Cargando…</p> : !f.length ? <p className="mt-3 text-sm text-slate-500">Nadie en esta lista por ahora.</p> : <ul className="mt-2 divide-y divide-slate-100">{f.slice(0, n).map((x) => <Lead key={x.telefono} x={x} medicos={d.medicos} ahora={d.ahora} cargar={cargar} />)}</ul>}

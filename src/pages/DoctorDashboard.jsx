@@ -41,7 +41,7 @@ const DoctorPortal = () => {
   const getCurrentTab = () => {
     const path = location.pathname;
     if (path.includes('/telesalud')) return 'telesalud';
-    if (path.includes('/leads')) return 'leads';
+    if (path.includes('/prospectos')) return 'prospectos';
     if (path.includes('/appointments')) return 'appointments';
     if (path.includes('/inventory')) return 'inventory';
     if (path.includes('/expiring')) return 'inventory'; // legacy route, redirects
@@ -62,7 +62,7 @@ const DoctorPortal = () => {
   const allNavItems = [
     { id: 'overview', label: 'Resumen', icon: BarChart3, path: '/doctor', roles: ['doctor', 'admin'] },
     ...(enTelesalud ? [{ id: 'telesalud', label: 'Telesalud', icon: Video, path: '/doctor/telesalud', roles: ['doctor'] }] : []),
-    ...(enTelesalud && teleEstado.medico.estado === 'aprobado' ? [{ id: 'leads', label: 'Leads', icon: PhoneCall, path: '/doctor/leads', roles: ['doctor'] }] : []),
+    ...(enTelesalud && teleEstado.medico.estado === 'aprobado' ? [{ id: 'prospectos', label: 'Prospectos', icon: PhoneCall, path: '/doctor/prospectos', roles: ['doctor'] }] : []),
     { id: 'appointments', label: 'Citas', icon: Calendar, path: '/doctor/appointments', roles: ['doctor', 'admin', 'secretary', 'nurse'] },
     { id: 'customers', label: 'Pacientes', icon: Users, path: '/doctor/customers', roles: ['doctor', 'admin', 'nurse'] },
     { id: 'inventory', label: 'Inventario', icon: Package, path: '/doctor/inventory', roles: ['doctor', 'admin', 'nurse'] },
@@ -70,7 +70,7 @@ const DoctorPortal = () => {
     { id: 'profile', label: 'Mi perfil', icon: UserCircle, path: '/doctor/profile', roles: ['doctor', 'admin', 'secretary', 'nurse'] },
   ];
   const navItems = allNavItems.filter((item) => item.roles.includes(role)
-    && (!soloTele || ['telesalud', 'leads', 'customers', 'profile'].includes(item.id)));
+    && (!soloTele || ['telesalud', 'prospectos', 'customers', 'profile'].includes(item.id)));
 
   const SideNav = () => (
     <nav className="space-y-2">
@@ -173,7 +173,7 @@ const DoctorPortal = () => {
                 <Route path="/" element={soloTele ? <Navigate to="/doctor/telesalud" replace /> : canSeeAll ? <DoctorOverview /> : <Navigate to="/doctor/appointments" replace />} />
                 <Route path="/telesalud" element={<DoctorTelesalud />} />
                 <Route path="/telesalud/:consultaId" element={<TeleLlamada />} />
-                <Route path="/leads" element={<DoctorLeads />} />
+                <Route path="/prospectos" element={<DoctorLeads />} />
                 <Route path="/appointments" element={<DoctorAppointments />} />
                 <Route path="/customers" element={isSecretary ? <Navigate to="/doctor/appointments" replace /> : <DoctorCustomers />} />
                 <Route path="/customers/:customerId" element={isSecretary ? <Navigate to="/doctor/appointments" replace /> : <PatientWorkspace />} />

@@ -90,6 +90,8 @@ declare l tele_leads; s tele_lead_seguimiento; v_vivo boolean; v_tipo text; v_te
 begin
   select * into l from tele_leads where id = p_lead and org_id = p_org and (p_admin or not es_prueba);
   if l.id is null then raise exception 'NO_EXISTE'; end if;
+  -- one claim at a time per doctor, so quick taps on several people cannot pass the limit
+  if p_accion = 'tomar' then perform pg_advisory_xact_lock(hashtext('tele_lead_tomar'), hashtext(p_quien::text)); end if;
   insert into tele_lead_seguimiento (org_id, telefono) values (p_org, l.telefono) on conflict do nothing;
   select * into s from tele_lead_seguimiento where org_id = p_org and telefono = l.telefono for update;
   v_vivo := tele_lead_vivo(s);
@@ -100,6 +102,8 @@ begin
     if p_accion = 'tomar' then
       if v_vivo and s.tomado_por <> p_quien then raise exception 'TOMADO'; end if;
       if v_vivo then return; end if; -- already theirs: a second tap does not restart the 72 hours
+      -- at most 10 open at a time, the ones an admin assigned included; an admin can assign over it
+      if (select count(*) from tele_leads_lista(p_org, p_quien) x where x.tomado_id = p_quien) >= 10 then raise exception 'MAXIMO'; end if;
     elsif v_vivo and s.tomado_por = p_valor::uuid then return;
     elsif not exists (select 1 from tele_doctors t join profiles p on p.id = t.profile_id
                        where t.profile_id = p_valor::uuid and p.org_id = p_org and t.estado = 'aprobado' and p.role = 'doctor' and p.deactivated_at is null) then raise exception 'MEDICO_NO_VALIDO';

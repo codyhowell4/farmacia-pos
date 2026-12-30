@@ -326,7 +326,7 @@ begin
 end $$;
 -- leads: one owner, 72 hours, hidden from the rest, lists out of the funnel
 do $$
-declare o uuid := pg_temp.id('org'); a uuid := pg_temp.id('docA'); b uuid := pg_temp.id('docB'); ad uuid := pg_temp.id('admin'); l uuid; m text; antes text; v timestamptz; c uuid := gen_random_uuid(); ap uuid;
+declare o uuid := pg_temp.id('org'); a uuid := pg_temp.id('docA'); b uuid := pg_temp.id('docB'); ad uuid := pg_temp.id('admin'); l uuid; m text; antes text; v_l uuid; v timestamptz; c uuid := gen_random_uuid(); ap uuid;
 begin
   insert into tele_leads (org_id, nombre, telefono) values (o, 'Prueba Lead', '5500000097') returning id into l;
   update tele_leads set email = 'lead@prueba.invalid' where id = l; perform tele_lead_accion(o, l, ad, true, 'nota', 'Mejor al 55 0000-0097 o lead@prueba.invalid, tarde');
@@ -352,6 +352,13 @@ begin
   perform tele_lead_accion(o, l, a, false, 'tomar'); perform tele_lead_accion(o, l, a, false, 'estado', 'no_interesa');
   begin perform tele_lead_accion(o, l, ad, true, 'asignar', a::text); m := 'pasó'; exception when others then m := sqlerrm; end;
   insert into t_res (prueba, ok, detalle) values ('leads: no le interesa, no regresa', m = 'NO_INTERESA' and not exists (select 1 from tele_leads_lista(o, a) x where x.id = l) and exists (select 1 from tele_leads_lista(o) x where x.id = l), m);
+  insert into tele_leads (org_id, nombre, telefono) select o, 'Prueba ' || g, '55000001' || g from generate_series(10, 21) g;
+  for v_l in select id from tele_leads where telefono between '5500000110' and '5500000119' loop perform tele_lead_accion(o, v_l, b, false, 'tomar'); end loop;
+  select id into v_l from tele_leads where telefono = '5500000120';
+  begin perform tele_lead_accion(o, v_l, b, false, 'tomar'); m := 'pasó'; exception when others then m := sqlerrm; end;
+  insert into t_res (prueba, ok, detalle) values ('leads: máximo 10 por médico', m = 'MAXIMO', m);
+  perform tele_lead_accion(o, v_l, ad, true, 'asignar', b::text);
+  insert into t_res (prueba, ok, detalle) select 'leads: el administrador asigna más de 10', count(*) = 11, count(*)::text from tele_leads_lista(o, b) x where x.tomado_id = b;
   select string_agg(x::text, ';') || tele_embudo_completo(o, now() - interval '30 days', now() + interval '1 day')::text into antes from tele_embudo(o) x;
   insert into t_res (prueba, ok) values ('leads: lista subida, sin repetidos', tele_leads_importar(o, ad, '[{"nombre":"Lista","telefono":"5500000096"},{"nombre":"Lista","telefono":"5500000096"},{"nombre":"Ya","telefono":"5500000097"}]') = 1);
   insert into t_res (prueba, ok) select 'leads: la lista no cambia el embudo', antes = string_agg(x::text, ';') || tele_embudo_completo(o, now() - interval '30 days', now() + interval '1 day')::text from tele_embudo(o) x;

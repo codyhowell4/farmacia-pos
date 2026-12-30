@@ -2,8 +2,9 @@
 import { correoValido, db, exige, Falla, hacerToken, J, limite, ok, sha256, telValido, txt, uuid, Usuario } from './lib.ts';
 import { avisarAdmins, avisarCita } from './paciente.ts';
 
+const MAXIMO = 10; // the limit itself is in tele_lead_accion
 const ERRORES: J = {
-  TOMADO: 'Otro médico lo tomó primero.', SIN_TOMAR: 'Este lead ya no es tuyo. Actualizamos la lista.', NO_INTERESA: 'Esta persona dijo que no le interesa.', MEDICO_NO_VALIDO: 'Elige un médico aprobado de telesalud.', YA_TIENE_CITA: 'Esta persona ya tiene una cita.',
+  TOMADO: 'Otro médico lo tomó primero.', SIN_TOMAR: 'Este prospecto ya no es tuyo. Actualizamos la lista.', MAXIMO: `Ya tienes ${MAXIMO} prospectos, el máximo a la vez. Agenda una cita o libera uno para tomar otro.`, NO_INTERESA: 'Esta persona dijo que no le interesa.', MEDICO_NO_VALIDO: 'Elige un médico aprobado de telesalud.', YA_TIENE_CITA: 'Esta persona ya tiene una cita.',
   YA_PASO: 'Elige una hora con al menos 15 minutos de anticipación.', MUY_LEJOS: 'La cita debe ser dentro de un año.', MEDICO_OCUPADO: 'Ya tienes una cita a esa hora. Elige otra.',
   MEDICO_NO_APROBADO: 'Tu cuenta todavía no está aprobada para ver pacientes.', NO_EXISTE: 'Ya no encontramos a esta persona. Actualiza la lista.',
 };
@@ -24,7 +25,7 @@ const historia = async (u: Usuario, lead: unknown, doctor: string | null) => { c
 
 export const leadsMedico = async (accion: string, u: Usuario, b: J): Promise<J | null> => {
   switch (accion) {
-    case 'dr_leads': return { yo: u.id, ahora: new Date().toISOString(), leads: await lista(u, u.id), motivos: await ofertas() };
+    case 'dr_leads': return { yo: u.id, maximo: MAXIMO, ahora: new Date().toISOString(), leads: await lista(u, u.id), motivos: await ofertas() };
     case 'dr_lead_historia': return await historia(u, b.lead, u.id);
     case 'dr_lead_tomar': return await mover(u, b.lead, 'tomar');
     case 'dr_lead_soltar': return await mover(u, b.lead, 'soltar');
