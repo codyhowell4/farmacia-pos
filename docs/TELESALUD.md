@@ -13,7 +13,7 @@ videollamada → nota y receta firmada → paquete o carrito → pago → envío
 | Admin | `/admin/telesalud?ver=consultas|medicos|paquetes|videos|mensajes|pagos|suscripciones|ajustes` |
 | Empaque y envío | `/admin/orders` y `/empaque` (`PedidosTelesalud.jsx`) |
 | Servidor | edge function `telesalud` (único acceso a las tablas `tele_*`) |
-| Tareas | pg_cron `tele-despacho` (10 s), `tele-mantenimiento` (10 min), `tele-limpia-bitacora` (diaria) |
+| Tareas | pg_cron `tele-despacho` (10 s), `tele-mantenimiento` (10 min; recordatorio 60 min antes), `tele-recordatorio-5` (cada minuto; correo a paciente y médico 5 min antes, una vez por horario), `tele-limpia-bitacora` (diaria) |
 
 ## Reglas
 - Aviso a médicos en línea por turnos cada 30 s; a los 3 min la consulta pasa a `sin_medico`, se ofrece cita y se avisa al admin.

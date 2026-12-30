@@ -117,9 +117,22 @@ export const mantenimiento = async () => {
   return { ok: true };
 };
 
+// About 5 minutes before a confirmed visit. The SQL function marks each one first; a refused email is tried once more.
+export const recordatorio5 = async () => {
+  const l = ok(await db.rpc('tele_reclama_recordatorio_5')) as J[];
+  const envia = async (...a: Parameters<typeof correo>) => { if (await correo(...a)) return; await new Promise((z) => setTimeout(z, 1500)); if (!await correo(...a)) console.error('[telesalud] recordatorio de 5 minutos sin enviar'); };
+  for (const c of l) await paso('recordatorio de 5 minutos', async () => {
+    if (c.email) await envia(c.email, 'Tu consulta por video empieza en 5 minutos', { titulo: 'Tu consulta está por empezar', parrafos: [`Tu cita es el ${fechaLarga(c.programada)} (hora de la Ciudad de México).`, c.datos_pendientes ? 'Para poder entrar, completa antes los datos del paciente. Toma un par de minutos.' : 'Tu médico te espera. Ya puedes entrar.'], boton: [c.datos_pendientes ? 'Completar mis datos' : 'Entrar a mi cita', await enlacePaciente(c.id, c.datos_pendientes ? 'datos' : '')] });
+    const { data: d } = await db.from('profiles').select('email').eq('id', c.doctor_id).single();
+    if (d?.email) await envia(d.email, 'Tu cita por video empieza en 5 minutos', { titulo: 'Tu cita está por empezar', parrafos: [`${fechaLarga(c.programada)} (hora de la Ciudad de México).`, c.estado === 'aceptada' ? 'La videollamada ya está abierta.' : 'Abre tu panel, ponte en línea y déjalo abierto. Sonará cuando el paciente entre, para que lo aceptes.', ...(c.datos_pendientes ? ['El paciente todavía no completa sus datos. Podrá entrar en cuanto lo haga.'] : [])], boton: [c.estado === 'aceptada' ? 'Entrar a la videollamada' : 'Abrir mi panel', `${P}/doctor/telesalud${c.estado === 'aceptada' ? '/' + c.id : ''}`], pie: 'Aviso para médicos de Farmacia Apolo.' });
+  });
+  return { enviados: l.length };
+};
+
 export const cron = async (accion: string, req: Request) => {
-  if (!['cron_avisos', 'cron_mantenimiento', 'cron_mensajes'].includes(accion)) return null;
+  if (!['cron_avisos', 'cron_mantenimiento', 'cron_mensajes', 'cron_recordatorio_5'].includes(accion)) return null;
   const { data } = await db.rpc('check_internal_cron_token', { p_token: req.headers.get('x-cron-secret') || '' }); exige(data === true, 'No autorizado', 401);
+  if (accion === 'cron_recordatorio_5') return await recordatorio5();
   if (accion === 'cron_mensajes') return await cronMensajes();
   return accion === 'cron_avisos' ? await avisos() : await mantenimiento();
 };
