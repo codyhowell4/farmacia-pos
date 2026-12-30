@@ -89,3 +89,4 @@ body:has(.ts-hoja:not([hidden])) .ck-banner{display:none}
 .ts-escrito{white-space:pre-wrap;overflow-wrap:anywhere}
 .ts-video-falla{height:100%;display:grid;place-items:center;padding:24px;color:#fff;text-align:center}
 .ts-check a{display:inline;min-height:0;line-height:inherit}.ts-doc .ts-campo{margin-top:12px}
+fieldset.ts-doc{margin:0;min-width:0}fieldset.ts-doc legend{padding:0 6px}[data-terminos]{font-size:14px}

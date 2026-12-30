@@ -7,6 +7,7 @@ import { paciente } from './paciente.ts';
 import { medico } from './medico.ts';
 import { admin } from './admin.ts';
 import { cron } from './cron.ts';
+import { darBaja } from './seguimiento.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -20,6 +21,9 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return res({ error: 'Método no permitido' }, 405);
   let accion = '';
   try {
+    // One-click unsubscribe sent by the mail app itself (RFC 8058): the token travels in the address.
+    const baja = new URL(req.url).searchParams.get('baja');
+    if (baja) return res(await darBaja(baja));
     const b = await req.json().catch(() => ({})) as J; accion = String(b?.accion || '').slice(0, 40);
     const r = (await cron(accion, req)) ?? (await medico(accion, req, b)) ?? (await admin(accion, req, b)) ?? (await paciente(accion, req, b));
     return r ? res(r) : res({ error: 'Acción desconocida' }, 404);

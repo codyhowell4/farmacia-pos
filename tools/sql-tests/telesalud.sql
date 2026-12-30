@@ -301,5 +301,28 @@ begin
   insert into t_res (prueba, ok, detalle) values ('rápida: edad de menor no se guarda', m = 'no', m);
   insert into t_res (prueba, ok) select 'planes: columnas en la nota y en el cierre automático', count(*) = 2 and (select prosrc like '%planAlimentacion%' and prosrc like '%planEjercicio%' from pg_proc where proname = 'finalize_expired_consulta_drafts') from information_schema.columns where table_schema = 'public' and table_name = 'consulta_notes' and column_name in ('plan_alimentacion', 'plan_ejercicio');
 end $$;
+-- monthly orders, delivery area, reminder opt-out
+do $$
+declare o uuid := pg_temp.id('org'); k uuid; c uuid; p uuid; s uuid; x uuid; m text; mal text;
+begin
+  insert into customers (org_id, full_name, phone) values (o, 'Prueba Mensual', '5500000098') returning id into k;
+  insert into tele_consults (org_id, token_hash, oferta, customer_id, telefono, ubicacion, email, es_prueba) values (o, 'mensual', 'zz_prueba', k, '5500000098', 'x', 'mensual@prueba.invalid', true) returning id into c;
+  insert into tele_packages (oferta, nivel, nombre, precio) values ('zz_prueba', 2, 'Mensual', 100) returning id into p;
+  insert into tele_subscriptions (org_id, consult_id, customer_id, package_id, precio, dias, proximo_cobro, vence, stripe_customer_id, stripe_payment_method, consentimiento_texto, consentimiento_at)
+    values (o, c, k, p, 100, 30, now(), current_date + 90, 'cus', 'pm', 'x', now()) returning id into s;
+  insert into tele_orders (org_id, consult_id, customer_id, oferta, tipo, package_id, subscription_id, mes, nombre, renglones, subtotal, total, estado, cp)
+    values (o, c, k, 'zz_prueba', 'renovacion', p, s, 2, 'Mensual (mes 2)', '[]', 100, 100, 'por_pagar', '53000') returning id into x;
+  begin insert into tele_orders (org_id, consult_id, customer_id, oferta, tipo, package_id, subscription_id, mes, nombre, renglones, subtotal, total, estado) values (o, c, k, 'zz_prueba', 'renovacion', p, s, 2, 'y', '[]', 100, 100, 'por_pagar'); m := 'pasó'; exception when unique_violation then m := 'no'; end;
+  insert into t_res (prueba, ok, detalle) values ('mensual: un pedido por mes', m = 'no', m);
+  update tele_orders set stripe_payment_intent = 'pi_mensual' where id = x;
+  perform tele_marcar_pagado(x, 'pi_mensual', 100);
+  insert into t_res (prueba, ok, detalle) select 'mensual: aviso a cada administrador, con el mes', count(*) > 0 and bool_and(title like 'Pedido mensual%' and message like '%mes 2%'), max(message) from notifications where related_id = x;
+  foreach m in array array['01000', '16999', '52760', '52799', '52900', '52999', '53000', '53999', '54000', '54199'] loop
+    begin update tele_orders set cp = m where id = x; exception when check_violation then mal := concat_ws(',', mal, m); end; end loop;
+  foreach m in array array['00999', '17000', '50000', '52759', '52800', '52899', '54200', '55000', '57000', '64000', '5300'] loop
+    begin update tele_orders set cp = m where id = x; mal := concat_ws(',', mal, m); exception when check_violation then null; end; end loop;
+  insert into t_res (prueba, ok, detalle) values ('zona de entrega: límites', mal is null, mal);
+  insert into t_res (prueba, ok) select 'bajas de correo: cerradas al navegador', relrowsecurity and not has_table_privilege('anon', oid, 'select,insert,update,delete') and not has_table_privilege('authenticated', oid, 'select,insert,update,delete') from pg_class where relname = 'tele_correo_bajas';
+end $$;
 select n, prueba, ok, detalle from t_res order by ok, n;
 rollback;

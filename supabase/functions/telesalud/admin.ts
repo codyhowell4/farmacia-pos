@@ -1,21 +1,24 @@
 // Admin panel and packers.
-import { ajustes, b64u, conRol, correo, correoValido, db, enlacePaciente, exige, Falla, fechaLarga, hacerToken, hoyMx, J, lunesDe, ok, secretos, sha256, SITIO, sumaDias, txt, uuid } from './lib.ts';
+import { ajustes, b64u, conRol, correo, correoValido, db, enlacePaciente, exige, Falla, fechaLarga, hacerToken, hoyMx, J, listaCorreos, lunesDe, ok, secretos, sha256, SITIO, sumaDias, txt, uuid } from './lib.ts';
 import { adminMensajes } from './mensajes.ts';
 import { avisarCita, cancelar, fijarHora, horarios, filaViva } from './paciente.ts';
-import { articulosPaquete, cancelarSuscripcion, problemaPaquete, reembolsar, sinReembolso } from './pedidos.ts';
+import { ZONAS, zonaDe } from './zonas.ts';
+import { articulosPaquete, cancelarSuscripcion, mesDe, problemaPaquete, reembolsar, sinReembolso } from './pedidos.ts';
 
 const P = 'https://app.apolofarmacia.com.mx';
 const num = (v: unknown, min: number, max: number, msg: string) => { const n = Number(v); exige(v !== '' && v !== null && Number.isFinite(n) && n >= min && n <= max, msg); return n; };
-const pedidos = async (todos: boolean) => {
-  let q = db.from('tele_orders').select('*, customers(full_name,phone), tele_packages(cadena_frio,insumos,nombre), prescriptions(prescription_number,signature,expires_at)').not('pagado_at', 'is', null).order('pagado_at', { ascending: false }).limit(300);
-  if (!todos) q = q.eq('estado', 'pagado').in('entrega', ['por_empacar', 'empacado', 'en_camino', 'en_sucursal']);
+const pedidos = async (todos: boolean, admin: boolean) => {
+  let q = db.from('tele_orders').select('*, customers(full_name,phone), tele_packages(cadena_frio,insumos,nombre), prescriptions(prescription_number,signature,expires_at), tele_consults(es_prueba)').not('pagado_at', 'is', null).order('pagado_at', { ascending: false }).limit(300);
+  const pend = 'entrega.in.(por_empacar,empacado,en_camino,en_sucursal)';
+  // Admins also see service packages for 3 days: nothing to pack, but the new-order alert must lead to something.
+  if (!todos) q = q.eq('estado', 'pagado').or(admin ? `${pend},and(entrega.eq.servicio,pagado_at.gt.${new Date(Date.now() - 3 * 864e5).toISOString()})` : pend);
   return { pedidos: (ok(await q) as J[]).map((o) => ({ id: o.id, folio: 'T-' + o.folio, tipo: o.tipo, nombre: o.nombre, estado: o.estado, entrega: o.entrega, total: Number(o.total), pagado_at: o.pagado_at, paciente: o.customers?.full_name,
-    direccion: o.direccion, telefono: o.direccion?.telefono || o.customers?.phone, renglones: o.renglones, faltantes: o.faltantes, cadena_frio: o.tele_packages?.cadena_frio || false, insumos: o.tele_packages?.insumos || null,
+    mes: mesDe(o), prueba: !!o.tele_consults?.es_prueba, estado_mx: zonaDe(o.direccion?.cp)?.estado || null, direccion: o.direccion, telefono: o.direccion?.telefono || o.customers?.phone, renglones: o.renglones, faltantes: o.faltantes, cadena_frio: o.tele_packages?.cadena_frio || false, insumos: o.tele_packages?.insumos || null,
     receta: o.prescriptions?.prescription_number || null, empacado_por: o.empacado_por, rastreo: o.rastreo, viaje: o.viaje, llega_aprox: o.llega_aprox, enviado_at: o.enviado_at, entregado_at: o.entregado_at, reembolso: o.reembolso_estado })) };
 };
 const empaque = async (accion: string, req: Request, b: J) => {
   const u = await conRol(req, ['admin', 'pos', 'inventory']);
-  if (accion === 'pe_lista') return await pedidos(!!b.todos);
+  if (accion === 'pe_lista') return await pedidos(!!b.todos, u.role === 'admin');
   const { data: o } = await db.from('tele_orders').select('*').eq('id', uuid(b.pedido)).maybeSingle(); exige(o, 'No encontramos ese pedido', 404);
   const cambia = async (de: string[], x: J) => { const { data } = await sinReembolso(db.from('tele_orders').update(x).eq('id', o.id).eq('estado', 'pagado').in('entrega', de), o).select('*').maybeSingle(); exige(data, 'El pedido cambió de estado. Actualiza la lista.', 409); return data as J; };
   const ya = new Date().toISOString(); const aviso = async (asunto: string, titulo: string, parrafos: string[]) => { const { data: c } = await db.from('tele_consults').select('email').eq('id', o.consult_id).single(); await correo(c!.email, asunto, { titulo, parrafos, boton: ['Seguir mi pedido', await enlacePaciente(o.consult_id, 'pedidos')] }); };
@@ -185,18 +188,19 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
       const m = ok(await db.from('tele_messages').select('customer_id,de,texto,created_at,leido_at,customers(full_name)').eq('hilo', 'soporte').order('created_at', { ascending: false }).limit(1000)) as J[]; const h = new Map<string, J>();
       for (const x of m) { const y = h.get(x.customer_id) || { id: x.customer_id, nombre: x.customers?.full_name, ultimo: x.texto, fecha: x.created_at, nuevos: 0 }; if (x.de === 'paciente' && !x.leido_at) y.nuevos++; h.set(x.customer_id, y); }
       return { hilos: [...h.values()] }; }
-    case 'ad_suscripciones': return { suscripciones: (ok(await db.from('tele_subscriptions').select('*, customers(full_name), tele_packages(nombre)').order('created_at', { ascending: false }).limit(200)) as J[]).map((x) => ({ id: x.id, paciente: x.customers?.full_name, paquete: x.tele_packages?.nombre, precio: Number(x.precio), estado: x.estado, proximo_cobro: x.proximo_cobro, vence: x.vence })) };
+    case 'ad_suscripciones': return { suscripciones: (ok(await db.from('tele_subscriptions').select('*, customers(full_name), tele_packages(nombre)').order('created_at', { ascending: false }).limit(200)) as J[]).map((x) => ({ id: x.id, paciente: x.customers?.full_name, paquete: x.tele_packages?.nombre, precio: Number(x.precio), estado: x.estado, proximo_cobro: x.proximo_cobro, vence: x.vence, detenida: !!x.detenida_aviso_at })) };
     case 'ad_cancelar_suscripcion': await cancelarSuscripcion(ok(await db.from('tele_subscriptions').select('*').eq('id', uuid(b.id)).single()) as J); return { ok: true };
     case 'ad_factura': ok(await db.from('tele_invoices').update({ estado: 'emitida', folio_fiscal: txt(b.folio_fiscal, 60) || null, emitida_at: ya }).eq('id', uuid(b.id)).select('id').single()); return { ok: true };
     case 'ad_msj': case 'ad_msj_conectar': case 'ad_msj_probar': case 'ad_msj_activar': return await adminMensajes(accion, b);
-    case 'ad_ajustes': return { ajustes: await ajustes(), servicios: secretos() };
+    case 'ad_ajustes': return { ajustes: await ajustes(), servicios: secretos(), zonas: ZONAS };
     case 'ad_ajustes_guardar': {
       const c: J = { updated_at: ya }; const s = await ajustes();
-      for (const k of ['activo', 'menores_habilitado', 'transcripcion_habilitada', 'whatsapp_habilitado', 'antibioticos_en_linea', 'renovacion_habilitada', 'comisiones_habilitadas', 'modo_sin_medico']) if (typeof b[k] === 'boolean') c[k] = b[k];
+      for (const k of ['activo', 'menores_habilitado', 'transcripcion_habilitada', 'whatsapp_habilitado', 'antibioticos_en_linea', 'renovacion_habilitada', 'comisiones_habilitadas', 'modo_sin_medico', 'seguimiento_activo']) if (typeof b[k] === 'boolean') c[k] = b[k];
       if (b.pago_consulta !== undefined) c.pago_consulta = num(b.pago_consulta, 0, 5000, 'Revisa el pago por consulta'); if (b.comision_pct !== undefined) c.comision_pct = num(b.comision_pct, 0, 100, 'Revisa la comisión');
       if (b.envio !== undefined) c.envio = num(b.envio, 0, 1000, 'Revisa el envío'); if (b.envio_gratis_desde !== undefined) c.envio_gratis_desde = num(b.envio_gratis_desde, 0, 100000, 'Revisa el envío gratis');
       for (const [k, min, max] of [['sin_medico_desde', 0, 23], ['sin_medico_hasta', 1, 24], ['sin_medico_dias', 1, 14]] as [string, number, number][]) if (b[k] !== undefined) { c[k] = num(b[k], min, max, 'Revisa el horario de citas sin médico'); exige(Number.isInteger(c[k]), 'Usa horas completas'); }
       exige((c.sin_medico_desde ?? s.sin_medico_desde) < (c.sin_medico_hasta ?? s.sin_medico_hasta), 'La hora de inicio debe ser menor que la de cierre');
+      for (const k of ['pedidos_emails', 'surtido_emails']) if (b[k] !== undefined) { const l = listaCorreos(b[k]).map(correoValido); exige(l.length <= 6, 'Máximo 6 correos'); c[k] = l.join(', ') || null; }
       if (b.soporte_email !== undefined) c.soporte_email = b.soporte_email ? correoValido(b.soporte_email) : null;
       if (b.meta_pixel_id !== undefined) { const p = String(b.meta_pixel_id || '').trim(); exige(!p || /^\d{10,20}$/.test(p), 'El ID del píxel solo lleva números'); c.meta_pixel_id = p || null; }
       if (b.revision && /^[a-z_]{3,40}$/.test(b.revision.clave)) c.revision_sanitaria = { ...s.revision_sanitaria, [b.revision.clave]: b.revision.listo ? { listo: true, por: u.full_name, fecha: ya } : null };

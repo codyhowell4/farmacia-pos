@@ -79,11 +79,12 @@ const firma = async (s: string) => {
   }
   return b64u(await crypto.subtle.sign('HMAC', clave, new TextEncoder().encode(s)));
 };
-export const hacerToken = async (tipo: 'n' | 'c', id: string) => `${tipo}.${id}.${await firma(`${tipo}:${id}`)}`;
+export const hacerToken = async (tipo: 'n' | 'c' | 'b', id: string) => `${tipo}.${id}.${await firma(`${tipo}:${id}`)}`;
 export const enlacePaciente = async (id: string, vista = '') => `${SITIO}#t=${await hacerToken('c', id)}${vista ? '&v=' + vista : ''}`;
-const leerToken = async (t: string) => {
+// b.<consult>.<mac> = the unsubscribe link in reminder emails: opens nothing, only stops them.
+export const leerToken = async (t: string, tipos = ['n', 'c']) => {
   const [tipo, id, mac] = String(t).split('.');
-  exige((tipo === 'n' || tipo === 'c') && mac && /^[0-9a-f-]{36}$/.test(id || ''), 'Este enlace no es válido', 401);
+  exige(tipos.includes(tipo) && mac && /^[0-9a-f-]{36}$/.test(id || ''), 'Este enlace no es válido', 401);
   const esperado = await firma(`${tipo}:${id}`);
   let dif = esperado.length ^ mac.length;
   for (let i = 0; i < esperado.length; i++) dif |= esperado.charCodeAt(i) ^ (mac.charCodeAt(i) || 0);
@@ -215,7 +216,7 @@ export const pase = async (c: J, nombre: string, medico: boolean) => {
 
 // ── Email ────────────────────────────────────────────────────
 export const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-export interface Correo { titulo: string; parrafos: string[]; html?: string; boton?: [string, string]; pie?: string }
+export interface Correo { titulo: string; parrafos: string[]; html?: string; boton?: [string, string]; pie?: string; baja?: string }
 export const plantilla = (c: Correo) => `<!doctype html><html lang="es"><body style="margin:0;background:#F5F7FB;font-family:Arial,Helvetica,sans-serif;color:#141B3A">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" style="max-width:560px;background:#FFFFFF;border:1px solid #E3E8F2;border-radius:16px;overflow:hidden" cellpadding="0" cellspacing="0">
@@ -223,7 +224,7 @@ export const plantilla = (c: Correo) => `<!doctype html><html lang="es"><body st
 <tr><td style="padding:28px"><h1 style="margin:0 0 14px;font-size:22px;line-height:1.3;color:#141B5E">${esc(c.titulo)}</h1>
 ${c.parrafos.map((p) => `<p style="margin:0 0 14px;font-size:16px;line-height:1.6">${esc(p)}</p>`).join('')}${c.html || ''}
 ${c.boton ? `<p style="margin:22px 0 8px"><a href="${esc(c.boton[1])}" style="display:inline-block;background:#1E2A8A;color:#FFFFFF;text-decoration:none;font-weight:bold;font-size:16px;padding:14px 24px;border-radius:12px">${esc(c.boton[0])}</a></p>` : ''}
-</td></tr><tr><td style="padding:18px 28px;background:#F5F7FB;font-size:13px;line-height:1.6;color:#4A5578">${esc(c.pie || 'Este enlace es personal: no lo compartas.')}<br>Farmacia Apolo · Cometa 4, San Antonio Zomeyucan, 53750 Naucalpan, Estado de México · <a href="https://apolofarmacia.com.mx/aviso-de-privacidad" style="color:#1E2A8A">Aviso de privacidad</a></td></tr></table></td></tr></table></body></html>`;
+</td></tr><tr><td style="padding:18px 28px;background:#F5F7FB;font-size:13px;line-height:1.6;color:#4A5578">${esc(c.pie || 'Este enlace es personal: no lo compartas.')}${c.baja ? ` <a href="${esc(`${SITIO}#baja=${c.baja}`)}" style="color:#1E2A8A">No quiero más recordatorios</a>` : ''}<br>Farmacia Apolo · Cometa 4, San Antonio Zomeyucan, 53750 Naucalpan, Estado de México · <a href="https://apolofarmacia.com.mx/aviso-de-privacidad" style="color:#1E2A8A">Aviso de privacidad</a></td></tr></table></td></tr></table></body></html>`;
 
 // Never throws: a mail problem must not undo a visit or a payment.
 export const correo = async (para: string | string[], asunto: string, c: Correo, responderA?: string): Promise<boolean> => {
@@ -236,8 +237,9 @@ export const correo = async (para: string | string[], asunto: string, c: Correo,
       method: 'POST',
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ from: env.EMAIL_FROM || 'Farmacia Apolo <citas@apolofarmacia.com.mx>', to: dest, subject: asunto, html: plantilla(c),
-        text: [c.titulo, ...c.parrafos, c.boton ? `${c.boton[0]}: ${c.boton[1]}` : ''].filter(Boolean).join('\n\n'),
-        ...(responderA ? { reply_to: responderA } : {}) }),
+        text: [c.titulo, ...c.parrafos, c.boton ? `${c.boton[0]}: ${c.boton[1]}` : '', c.baja ? `No quiero más recordatorios: ${SITIO}#baja=${c.baja}` : ''].filter(Boolean).join('\n\n'),
+        ...(responderA ? { reply_to: responderA } : {}),
+        ...(c.baja ? { headers: { 'List-Unsubscribe': `<${env.SUPABASE_URL}/functions/v1/telesalud?baja=${c.baja}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } } : {}) }),
     });
     if (!r.ok) console.error('[telesalud] resend', r.status, (await r.text()).slice(0, 200));
     return r.ok;
@@ -251,6 +253,11 @@ export const correosAdmin = async (s: J): Promise<string[]> => {
 
 // Every active admin plus the support address.
 export const todosAdmins = async (s: J): Promise<string[]> => [...new Set([s.soporte_email, ...await correosAdmin({ ...s, soporte_email: null })].filter(Boolean).map((x) => String(x).toLowerCase()))];
+
+export const listaCorreos = (x: unknown): string[] => [...new Set(String(x || '').toLowerCase().split(/[\s,;]+/).filter(Boolean))];
+// Paid orders: the owner's list (every active admin while it is empty) and whoever packs (the support address while it is empty).
+export const correosPedido = async (s: J) => { const l = listaCorreos(s.pedidos_emails); return l.length ? l : await todosAdmins(s); };
+export const correosSurtido = async (s: J) => { const l = listaCorreos(s.surtido_emails); return l.length ? l : await correosAdmin(s); };
 
 // WhatsApp Business Cloud API. OFF unless the setting is on AND both secrets
 // exist. Outside the 24 h window Meta only delivers approved templates, so

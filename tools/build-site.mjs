@@ -170,7 +170,7 @@ const ldScript = (obj) => `<script type="application/ld+json">${JSON.stringify(o
 const PIXEL_META = '1576151074275630';
 const PRIMERO = `<script>(function(){var no=false,q=new URLSearchParams(location.search),lee=function(k){try{return JSON.parse(sessionStorage.getItem(k))}catch(e){return null}};
 try{no=localStorage.getItem('apolo_cookies')==='rejected'}catch(e){}
-if(no||/[#&]t=/.test(location.hash)||(lee('apolo_tele')&&!q.get('nueva')))return;
+if(no||/[#&](t|baja)=/.test(location.hash)||(lee('apolo_tele')&&!q.get('nueva')))return;
 document.addEventListener('apolo-cookies',function(e){no=e.detail==='rejected'});
 var pr=q.get('prueba')?q.get('prueba')!=='0':!!lee('apolo_prueba'),o=/[?&]utm_/.test(location.search)?{utm_campaign:q.get('utm_campaign'),utm_content:q.get('utm_content')}:lee('apolo_origen')||{},id='';
 var salio=false;
@@ -352,7 +352,7 @@ function build() {
     const scripts = (page.scripts || []).map((s) => `<script src="/sitio/${s}?v=${assetVersion[s]}" defer></script>`).join('\n');
     const styles = (page.styles || []).map((s) => `<link rel="stylesheet" href="/sitio/${s}?v=${assetVersion[s]}">`).join('\n');
     const teleConfig = page.tele
-      ? `<script>window.APOLO_TELE=${JSON.stringify({ url: SUPABASE_URL, anon: SUPABASE_ANON_KEY, pk: STRIPE_PK, appUrl: APP })};/* open times are requested before the scripts arrive; text/plain avoids a CORS round trip */if(!/[#&]t=/.test(location.hash))window.APOLO_INICIO=fetch(APOLO_TELE.url+'/functions/v1/telesalud',{method:'POST',headers:{'Content-Type':'text/plain'},body:'{"accion":"inicio"}'}).then(function(r){if(!r.ok)throw r.status;return r.json()}),APOLO_INICIO.catch(function(){});</script>\n`
+      ? `<script>window.APOLO_TELE=${JSON.stringify({ url: SUPABASE_URL, anon: SUPABASE_ANON_KEY, pk: STRIPE_PK, appUrl: APP })};/* open times are requested before the scripts arrive; text/plain avoids a CORS round trip */if(!/[#&](t|baja)=/.test(location.hash))window.APOLO_INICIO=fetch(APOLO_TELE.url+'/functions/v1/telesalud',{method:'POST',headers:{'Content-Type':'text/plain'},body:'{"accion":"inicio"}'}).then(function(r){if(!r.ok)throw r.status;return r.json()}),APOLO_INICIO.catch(function(){});</script>\n`
       : '';
     const formConfig = (page.scripts || []).includes('site.js')
       ? `<script>window.APOLO_SITE=${JSON.stringify({ supabaseUrl: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY, orgId: ORG_ID })};</script>\n`

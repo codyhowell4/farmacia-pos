@@ -32,6 +32,16 @@
 
   var api = T.cliente({ url: C.url, anon: C.anon });
   var D = { config: null, inicio: null, oferta: P.motivo, lead: leer('apolo_lead') || '', datos: {}, dia: '', turno: '', hora: '', ahora: false, nuevoLead: '', pedido: 0, intento: '' };
+  if (h.get('baja')) { // from a reminder email: nothing else on this page applies, and nothing is tracked
+    document.body.classList.add('en-consulta');
+    caja.innerHTML = '<div class="ts-tarjeta"><h2>¿Ya no quieres recordatorios?</h2><p>Dejaremos de escribirte sobre lo que te recomendó tu médico y otras promociones. Tus recetas, recibos y avisos de cobro te seguirán llegando.</p><button class="ts-btn">No quiero más recordatorios</button></div>';
+    caja.querySelector('button').addEventListener('click', function () {
+      var b = this; b.disabled = true;
+      api('baja', { b: h.get('baja') }).then(function () { caja.innerHTML = '<div class="ts-tarjeta" role="status"><h2>Listo</h2><p>Ya no te enviaremos recordatorios.</p></div>'; })
+        .catch(function (e) { b.disabled = false; b.insertAdjacentHTML('beforebegin', '<p class="ts-error" role="alert">' + esc(e.message) + '</p>'); });
+    });
+    return;
+  }
   M.iniciar({ campana: origen.utm_campaign, contenido: origen.utm_content, prueba: prueba, enlace: privado });
   if (q.get('r') && recordatorio && !M.rechazo()) api('msj_toque', { r: recordatorio }).catch(function () {});
   document.addEventListener('apolo-cookies', function (e) { if (recordatorio && e.detail === 'rejected') api('msj_toque', { r: recordatorio, olvida: true }).catch(function () {}); });

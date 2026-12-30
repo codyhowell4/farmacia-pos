@@ -5,7 +5,9 @@ import {
 } from './lib.ts';
 import { msjSitio } from './mensajes.ts';
 import QRCode from 'npm:qrcode@1.5.4';
-import { esServicio, cancelarSuscripcion, correoPago, correoVisita, envioPara, finalizarPago, llevaProductos, notaVigente, prepararPago, recetasDe, reembolsar, rxValida, verPedido, vigencia } from './pedidos.ts';
+import { FUERA, zonaDe } from './zonas.ts';
+import { darBaja } from './seguimiento.ts';
+import { avisarDireccion, esServicio, cancelarSuscripcion, correoPago, correoVisita, envioPara, finalizarPago, llevaProductos, notaVigente, prepararPago, recetasDe, reembolsar, rxValida, verPedido, vigencia } from './pedidos.ts';
 
 const CONSENTS = ['privacidad', 'general', 'teleconsulta', 'firma_electronica'];
 const medicoPublico = async (id: string | null) => {
@@ -482,9 +484,10 @@ const direccion = async (o: J, b: J) => {
   const d = b.direccion || {};
   const n: J = { recibe: txt(d.recibe, 120), telefono: telValido(d.telefono), calle: txt(d.calle, 120), numero: txt(d.numero, 20), interior: txt(d.interior, 20), colonia: txt(d.colonia, 80), alcaldia: txt(d.alcaldia, 60), cp: String(d.cp || '').trim(), referencias: txt(d.referencias, 200) };
   exige(n.recibe && n.calle && n.numero && n.colonia && n.alcaldia, 'Completa tu dirección');
-  exige(/^(0[1-9]|1[0-6])\d{3}$/.test(n.cp), 'Por ahora solo entregamos en la Ciudad de México. Revisa tu código postal.', 400, 'FUERA_DE_ZONA');
+  exige(zonaDe(n.cp), FUERA, 400, 'FUERA_DE_ZONA');
   const r = await db.from('tele_orders').update({ direccion: n, cp: n.cp }).eq('id', o.id).eq('estado', 'pagado').in('entrega', ['por_empacar', 'empacado']).select('*').maybeSingle();
   exige(r.data, 'Tu pedido ya salió; escríbenos para cambiar la dirección.', 409);
+  await avisarDireccion(r.data as J, o.direccion);
   return { pedido: await verPedido(r.data as J, await ajustes()) };
 };
 
@@ -580,6 +583,7 @@ const portal = async (a: Alcance) => {
 export const paciente = async (accion: string, req: Request, b: J): Promise<J | null> => {
   switch (accion) {
     case 'config': return await config();
+    case 'baja': return await darBaja(String(b.b || ''));
     case 'inicio': return await inicio();
     case 'evento': return await evento(req, b);
     case 'reservar': return await reservar(req, b);
@@ -617,7 +621,7 @@ export const paciente = async (accion: string, req: Request, b: J): Promise<J | 
       if (o.estado === 'por_pagar' && o.stripe_payment_intent) await finalizarPago(o, await stripe('GET', 'payment_intents/' + o.stripe_payment_intent));
       return { pedido: await verPedido(await pedidoDe(a, o.id), await ajustes()) };
     }
-    case 'rechazar': { const o = await pedidoDe(a, b.pedido); await db.from('tele_orders').update({ estado: 'rechazado' }).eq('id', o.id).in('estado', ['recomendado', 'por_pagar']); return { ok: true }; }
+    case 'rechazar': { const o = await pedidoDe(a, b.pedido); await db.from('tele_orders').update({ estado: 'rechazado', rechazado_at: new Date().toISOString() }).eq('id', o.id).in('estado', ['recomendado', 'por_pagar']); return { ok: true }; }
     case 'direccion': { const o = await pedidoDe(a, b.pedido); return await direccion(o, b); }
     case 'devolucion': { const o = await pedidoDe(a, b.pedido); exige(!esServicio(o) || (await verPedido(o, await ajustes())).puede_reembolso, 'Ya pasaron los días para pedir la devolución desde aquí. Escríbenos y te ayudamos.', 409); await reembolsar(o, a.usuario?.id || null); return { ok: true }; }
     case 'cancelar_renovacion': {

@@ -42,6 +42,7 @@ import StaffProfile from '@/components/StaffProfile';
 import AdminRnpServicios from '@/components/admin/AdminRnpServicios';
 import AdminMonedas from '@/components/admin/AdminMonedas';
 import AdminTelesalud from '@/components/admin/AdminTelesalud';
+import AvisoPedidos, { useAvisosPedidos } from '@/components/admin/AvisoPedidos';
 import { countRnpPending, getRnpBalance } from '@/lib/db';
 import { isRnpBalanceLow, RNP_LOW_BALANCE_DEFAULT } from '@/lib/rnpServices';
 import { formatMXN } from '@/lib/currency';
@@ -108,6 +109,7 @@ const AdminDashboard = () => {
   };
   
   const [activeTab, setActiveTab] = useState(getCurrentTab());
+  const avisosPedidos = useAvisosPedidos(location.pathname.startsWith('/admin/orders'));
 
   const handleLogout = async () => {
     await logout();
@@ -167,7 +169,8 @@ const AdminDashboard = () => {
       </button>
       <button onClick={() => navigateTo('/admin/orders', 'orders')} className={navButtonClass(isActive('orders'))}>
         <Package className="w-5 h-5" />
-        <span className="font-medium">Pedidos</span>
+        <span className="font-medium flex-1 text-left">Pedidos</span>
+        {avisosPedidos.length > 0 && <span className="min-w-[1.5rem] px-1.5 py-0.5 rounded-full bg-white text-[#141B5E] text-xs font-bold text-center" aria-label={`${avisosPedidos.length} pedidos nuevos`}>{avisosPedidos.length}</span>}
       </button>
       <button onClick={() => navigateTo('/admin/inventory', 'inventory')} className={navButtonClass(isActive('inventory'))}>
         <Package className="w-5 h-5" />
@@ -419,6 +422,7 @@ const AdminDashboard = () => {
                 </div>
             </aside>
             <main className="lg:col-span-8 xl:col-span-9">
+              <AvisoPedidos avisos={avisosPedidos} abrir={() => navigateTo('/admin/orders', 'orders')} />
               {activeTab !== 'servicios-rnp' && (rnpPending > 0 || rnpLow.length > 0) && (
                 <button
                   type="button"

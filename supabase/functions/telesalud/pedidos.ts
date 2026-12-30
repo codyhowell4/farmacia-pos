@@ -1,7 +1,8 @@
 // Orders, payments, renewals and the post-visit email. Shared by the patient,
 // doctor, admin and cron handlers.
-import { ajustes, correo, db, enlacePaciente, esc, exige, Falla, fechaDia, hoyMx, J, ok, pesos, plano, sha256, stripe, sumaDias } from './lib.ts';
+import { TZ, ajustes, APP, correo, correosPedido, correosSurtido, db, enlacePaciente, esc, exige, Falla, fechaDia, hoyMx, J, ok, pesos, plano, sha256, stripe, sumaDias } from './lib.ts';
 import { anularPendiente } from './paciente.ts';
+import { DONDE, FUERA, zonaDe } from './zonas.ts';
 
 export const vigencia = (rx: J) => (rx.expires_at || sumaDias(rx.prescription_date, 30)) as string;
 export const rxValida = (rx: J | null | undefined, enFecha = hoyMx()) =>
@@ -75,16 +76,25 @@ export const verPedido = async (o: J, s: J): Promise<J> => {
   };
 };
 
-// Auto-renew: opt-in box, full terms next to it (LFPC art. 76 Bis VIII–IX).
+const corto = (n: unknown) => pesos(n).replace(/\.00$/, '');
+// Until when an unpaid package can be bought.
+export const vigenciaOferta = (o: J, rx: J | null) => o.prescription_id && rx ? vigencia(rx) : sumaDias(new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(o.created_at)), 29);
+export const mesDe = (o: J): number | null => o.tipo === 'renovacion' ? o.mes || 2 : o.tipo === 'paquete' && o.renovar ? 1 : null;
+
+// Monthly program. The patient sees two radios under the card with «Programa mensual» already chosen (Cody, 2026-12-30,
+// knowing the LFPC art. 76 Bis risk), so amount, frequency, next charge and how to cancel are on screen and the pay
+// button says it too. `texto` is exactly what was shown; it is stored with time and IP.
 export const opcionRenovacion = (o: J, paq: J, vence: string | null, s: J) => {
   if (!s.renovacion_habilitada) return null;
   const proximo = sumaDias(hoyMx(), paq.dias);
   const hasta = vence || sumaDias(hoyMx(), 180);
   if (proximo > hasta) return null; // the receta would no longer be valid
-  return { proximo, hasta, texto:
-    `Acepto que Farmacia Apolo cobre automáticamente ${pesos(o.subtotal)} MXN cada ${paq.dias} días a esta tarjeta por el paquete ${o.nombre}. ` +
-    `El siguiente cobro sería el ${fechaDia(proximo)} y se repite ${vence ? 'solo mientras mi receta esté vigente' : 'por un máximo de 180 días'} (hasta el ${fechaDia(hasta)}). ` +
-    `Me avisarán por correo al menos 5 días antes de cada cobro. Puedo cancelar cuando quiera, sin costo y de inmediato, desde mi enlace o la aplicación.` };
+  const hoy = Number(o.total), cada = Number(o.subtotal);
+  const boton = hoy === cada ? `Pagar ${corto(hoy)} hoy y cada mes` : `Pagar ${corto(hoy)} hoy y ${corto(cada)} cada mes`;
+  return { proximo, hasta, boton, unico: `Pagar ${corto(hoy)} una sola vez`, resumen: `${corto(hoy)} hoy y ${corto(cada)} cada mes (cada ${paq.dias} días). Cancela cuando quieras.`, resumen_unico: `${corto(hoy)} hoy. No hay más cobros.`, texto:
+    `Al tocar «${boton}» acepto que Farmacia Apolo cobre a esta tarjeta ${pesos(hoy)} MXN hoy y después ${pesos(cada)} MXN cada ${paq.dias} días, de forma automática, por el paquete ${o.nombre}. ` +
+    `El siguiente cobro es el ${fechaDia(proximo)} y se repite ${vence ? 'solo mientras mi receta esté vigente' : 'por un máximo de 180 días'} (hasta el ${fechaDia(hasta)}). ` +
+    `Me avisan por correo al menos 5 días antes de cada cobro. Puedo cancelar cuando quiera, sin costo y de inmediato, desde mi enlace o la aplicación.` };
 };
 
 export const prepararPago = async (o: J, b: J, email: string | null, ip: string): Promise<J> => {
@@ -96,7 +106,7 @@ export const prepararPago = async (o: J, b: J, email: string | null, ip: string)
   let cp: string | null = null;
   if (o.tipo !== 'laboratorio' && !esServicio(o)) {
     cp = String(b.cp || o.cp || '').trim();
-    exige(/^(0[1-9]|1[0-6])\d{3}$/.test(cp), 'Por ahora solo entregamos en la Ciudad de México. Revisa tu código postal.', 400, 'FUERA_DE_ZONA');
+    exige(zonaDe(cp), FUERA, 400, 'FUERA_DE_ZONA');
   }
   if (o.package_id) {
     const p = ok(await db.from('tele_packages').select('*').eq('id', o.package_id).single()) as J;
@@ -108,14 +118,18 @@ export const prepararPago = async (o: J, b: J, email: string | null, ip: string)
       exige((i?.quantity || 0) >= r.cantidad, `Ya no tenemos suficiente de ${r.name}. Arma tu pedido de nuevo.`, 409);
     }
   }
-  const renovar = !!b.renovar && !!v.renovacion;
+  exige(b.total === undefined || Number(b.total) === Number(o.total), 'El total cambió. Actualiza la página y revísalo antes de pagar.', 409);
+  // Consent is worth nothing if the patient saw other terms (page left open since yesterday, price changed).
+  exige(!b.renovar || (v.renovacion && b.texto === v.renovacion.texto), 'Los datos del programa mensual cambiaron. Actualiza la página y revísalos antes de pagar.', 409);
+  const renovar = !!b.renovar;
+  const acepto = { consentimiento_texto: renovar ? v.renovacion.texto : null, consentimiento_at: renovar ? new Date().toISOString() : null, consentimiento_ip: renovar ? ip : null };
   if (o.stripe_payment_intent) {
     const pi = await stripe('GET', 'payment_intents/' + o.stripe_payment_intent);
     if (pi.status === 'succeeded') { await finalizarPago(o, pi); throw new Falla('Este pedido ya está pagado.', 409, 'YA_PAGADO'); }
     exige(pi.status !== 'processing', 'Tu pago se está procesando. Espera un momento.', 409);
     if (pi.status !== 'canceled') {
       if (o.renovar === renovar && pi.amount === Math.round(o.total * 100)) {
-        const { data: sigue } = await db.from('tele_orders').update({ cp, estado: 'por_pagar' }).eq('id', o.id).in('estado', ['recomendado', 'por_pagar', 'rechazado']).select('id').maybeSingle();
+        const { data: sigue } = await db.from('tele_orders').update({ cp, estado: 'por_pagar', ...acepto }).eq('id', o.id).in('estado', ['recomendado', 'por_pagar', 'rechazado']).select('id').maybeSingle();
         exige(sigue, 'Tu médico cambió la recomendación. Revísala de nuevo.', 409);
         return { client_secret: pi.client_secret, total: Number(o.total) };
       }
@@ -131,8 +145,7 @@ export const prepararPago = async (o: J, b: J, email: string | null, ip: string)
   });
   // The doctor may have replaced this recommendation meanwhile: never revive a cancelled order.
   const { data: vivo } = await db.from('tele_orders').update({
-    cp, estado: 'por_pagar', renovar, stripe_payment_intent: pi.id, stripe_customer_id: cliente || null,
-    consentimiento_texto: renovar ? v.renovacion.texto : null, consentimiento_at: renovar ? new Date().toISOString() : null, consentimiento_ip: renovar ? ip : null,
+    cp, estado: 'por_pagar', renovar, stripe_payment_intent: pi.id, stripe_customer_id: cliente || null, ...acepto,
   }).eq('id', o.id).in('estado', ['recomendado', 'por_pagar', 'rechazado']).select('id').maybeSingle();
   if (!vivo) { await stripe('POST', `payment_intents/${pi.id}/cancel`).catch(() => {}); throw new Falla('Tu médico cambió la recomendación. Revísala de nuevo.', 409); }
   return { client_secret: pi.client_secret, total: Number(o.total) };
@@ -160,7 +173,7 @@ export const finalizarPago = async (o: J, pi: J): Promise<boolean> => {
     }).select('id').single()) as J;
     await db.from('tele_orders').update({ subscription_id: sub.id }).eq('id', act.id);
   }
-  await correoPago(o.id);
+  await Promise.all([correoPago(o.id), avisarPedido(o.id)]);
   return nuevo;
 };
 
@@ -181,10 +194,38 @@ export const correoPago = async (id: string) => {
   else p.push(`${ENTREGA_48}.`, o.direccion ? 'Estamos preparando tu pedido. Te avisaremos por correo cuando salga a tu domicilio.' : 'Falta tu dirección de entrega: agrégala para que podamos enviarlo.');
   const { data: paq } = o.package_id ? await db.from('tele_packages').select('incluye').eq('id', o.package_id).single() : { data: null };
   if (['paquete', 'renovacion'].includes(o.tipo) && conPlanes(paq?.incluye)) p.push(o.tipo === 'renovacion' ? 'Tu médico escribirá tus planes en tu consulta de este mes y te llegarán por correo.' : c?.estado === 'completada' ? 'Los planes que escriba tu médico te llegan por correo y los encuentras en tu enlace.' : 'Tu médico escribirá tus planes en tu consulta. Te llegarán por correo al terminar.');
-  if (o.renovar) p.push('Activaste la renovación automática. Te avisaremos al menos 5 días antes de cada cobro y puedes cancelarla cuando quieras desde tu enlace.');
+  if (o.renovar) p.push(`Elegiste el programa mensual: ${pesos(o.subtotal)} MXN cada mes. Te avisaremos al menos 5 días antes de cada cobro y puedes cancelar cuando quieras desde tu enlace.`);
   if (videos) p.push('En tu enlace también encontrarás videos de orientación para tu tratamiento.');
   p.push(esServicio(o) ? `Si cambias de opinión, puedes pedir la devolución completa dentro de los ${DIAS_REEMBOLSO} días después de tu pago.` : 'Si cambias de opinión, te devolvemos el total mientras tu pedido no haya salido de la farmacia. Después del envío no hay devoluciones en medicamentos.');
   await correo(c!.email, `Pedido T-${o.folio} confirmado`, { titulo: '¡Gracias! Tu pago quedó listo', parrafos: p, boton: ['Ver mi pedido', await enlacePaciente(o.consult_id, 'pedidos')] });
+};
+
+export const dirLinea = (d: J) => `${d.calle} ${d.numero}${d.interior ? `, int. ${d.interior}` : ''}, Col. ${d.colonia}, ${d.alcaldia}, ${zonaDe(d.cp)?.estado || ''}, C.P. ${d.cp}`;
+const lineasEntrega = (d: J) => [`Dirección: ${dirLinea(d)}`, `Recibe: ${d.recibe}. Teléfono: ${d.telefono}`, ...(d.referencias ? [`Referencias: ${d.referencias}`] : [])];
+const INTERNO = 'Aviso interno con datos personales. No lo reenvíes.';
+// Paid order: one email each to the owner, the doctor and whoever packs. The alert in the admin panel comes from
+// tele_marcar_pagado. The maintenance job retries it if nothing could be sent.
+export const avisarPedido = async (id: string) => {
+  const { data: o } = await db.from('tele_orders').update({ aviso_pedido_at: new Date().toISOString() }).eq('id', id).eq('estado', 'pagado').is('aviso_pedido_at', null).select('*, customers(full_name,phone), tele_consults(es_prueba)').maybeSingle();
+  if (!o) return;
+  const s = await ajustes(); const { data: med } = await db.from('profiles').select('email').eq('id', o.doctor_id).maybeSingle();
+  const mes = mesDe(o), envia = llevaProductos(o), pr = o.tele_consults?.es_prueba ? '[Prueba] ' : '';
+  const plan = mes ? `Programa mensual, mes ${mes}` : 'Una sola vez', pac = o.customers?.full_name || '';
+  const prod = (o.renglones || []).map((r: J) => `${r.cantidad} × ${r.name}`);
+  const datos = [`Pedido: T-${o.folio}`, `Paquete: ${o.nombre}`, `Pago: ${pesos(o.total)} MXN. ${plan}`, `Paciente: ${pac}`];
+  const falta = 'Falta la dirección: el paciente todavía no la escribe. Les avisamos en cuanto la guarde.';
+  const listo = await Promise.all([
+    correosPedido(s).then((l) => correo(l, `${pr}Pedido pagado T-${o.folio}${mes ? ` (mensual, mes ${mes})` : ''}`, { titulo: mes && mes > 1 ? 'Se cobró un pedido mensual' : 'Hay un pedido nuevo pagado', parrafos: [...datos, envia ? (o.direccion ? `Se envía a: ${dirLinea(o.direccion)}` : falta) : o.tipo === 'laboratorio' ? 'Son estudios: el paciente va a la sucursal.' : 'Es consulta y planes: no hay nada que enviar.'], boton: ['Ver pedidos', `${APP}/admin/orders`], pie: INTERNO })),
+    med?.email ? correo(med.email, `${pr}Tu paciente pagó el pedido T-${o.folio}`, { titulo: mes && mes > 1 ? 'Tu paciente continúa su programa mensual' : 'Tu paciente pagó lo que le recomendaste', parrafos: [...datos, ...(o.tipo === 'renovacion' ? ['Este mes le toca su consulta y la actualización de sus planes, si su paquete los incluye.'] : [])], boton: ['Abrir mi panel', `${APP}/doctor/telesalud`], pie: INTERNO }) : false,
+    o.tipo === 'laboratorio' || envia ? correosSurtido(s).then((l) => correo(l, `${pr}${envia ? 'Empacar y enviar' : 'Estudios en sucursal'}: pedido T-${o.folio}${mes ? ` (mensual, mes ${mes})` : ''}`, { titulo: envia ? (mes ? `Pedido mensual por empacar (mes ${mes})` : 'Pedido por empacar') : 'Un paciente viene por sus estudios', parrafos: [`Pedido: T-${o.folio}. ${plan}`, `Productos: ${prod.join('; ')}`, `Paciente: ${pac}`, ...(envia ? [...(o.direccion ? lineasEntrega(o.direccion) : [falta]), 'Hay que entregarlo en las próximas 48 horas.', ...((o.faltantes || []).length ? [`Falta existencia de: ${(o.faltantes as J[]).map((x) => `${x.name} (${x.faltan})`).join(', ')}`] : [])] : [])], boton: ['Abrir envíos', `${APP}/empaque`], pie: INTERNO })) : false,
+  ]);
+  if (!listo.some(Boolean)) await db.from('tele_orders').update({ aviso_pedido_at: null }).eq('id', o.id);
+};
+// The address came after the payment, or changed before it left.
+export const avisarDireccion = async (o: J, antes: J | null) => {
+  if (!o.aviso_pedido_at || (antes && JSON.stringify(Object.entries(antes).sort()) === JSON.stringify(Object.entries(o.direccion).sort()))) return;
+  const { data: c } = await db.from('tele_consults').select('es_prueba').eq('id', o.consult_id).single(); const mes = mesDe(o);
+  await correo(await correosSurtido(await ajustes()), `${c?.es_prueba ? '[Prueba] ' : ''}${antes ? 'Cambió la dirección' : 'Ya hay dirección'}: pedido T-${o.folio}`, { titulo: antes ? 'El paciente cambió la dirección' : 'Ya se puede enviar este pedido', parrafos: [`Pedido: T-${o.folio}.${mes ? ` Programa mensual, mes ${mes}` : ''}`, `Productos: ${(o.renglones || []).map((r: J) => `${r.cantidad} × ${r.name}`).join('; ')}`, ...lineasEntrega(o.direccion)], boton: ['Abrir envíos', `${APP}/empaque`], pie: INTERNO });
 };
 
 // Only while no refund is running. Not .or(): on an update the API checks it against the row AFTER the change.
@@ -251,7 +292,7 @@ export const correoVisita = async (consultId: string, forzar = false): Promise<b
   if (planes) p.push('Abajo están los planes que tu médico escribió para ti. Si algo te hace sentir mal, deja de hacerlo y escríbele a tu médico; en una emergencia llama al 911.');
   if (pend?.prescription_id && rxs.length) p.push(`Tu médico te recomendó ${pend.nombre}. Si lo decides después, puedes pedirlo desde tu enlace mientras tu receta esté vigente (hasta el ${fechaDia(vigencia(rxs[0]))}).`);
   else if (pend?.tipo === 'paquete' && !pend.prescription_id) p.push(`Tu médico te recomendó ${pend.nombre}. Si lo decides después, puedes contratarlo desde tu enlace en los próximos 30 días.`);
-  else if (rxs.length) p.push('También puedes pedir tus medicamentos a domicilio en la Ciudad de México o surtir tu receta en la farmacia que prefieras.');
+  else if (rxs.length) p.push(`También puedes pedir tus medicamentos a domicilio en ${DONDE}, o surtir tu receta en la farmacia que prefieras.`);
   const bien = await correo(c.email, soloPlan ? 'Tus planes de Farmacia Apolo' : 'Tu consulta en Farmacia Apolo', { titulo: soloPlan ? 'Tus planes están listos' : rxs.length ? 'Tu receta está lista' : 'Gracias por tu consulta', parrafos: p, html: rxs.map(htmlReceta).join('') + htmlPlanes(nota), boton: ['Abrir mi consulta', await enlacePaciente(c.id, rxs.length ? 'recetas' : planes || pend?.tipo === 'paquete' ? 'paquetes' : '')] });
   // The mail provider refused it: put it back so the maintenance job tries again.
   if (!bien && !forzar) await db.from('tele_consults').update({ correo_visita_at: c.correo_visita_at, correo_visita_contenido: c.correo_visita_contenido }).eq('id', c.id);

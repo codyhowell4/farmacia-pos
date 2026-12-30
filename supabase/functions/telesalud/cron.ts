@@ -1,9 +1,11 @@
 // pg_cron entry points (Vault token). Every step claims its row first, so an
 // overlapping run cannot send or charge twice.
-import { ajustes, correo, correosAdmin, db, enlacePaciente, exige, fechaDia, fechaLarga, hoyMx, J, ok, pesos, stripe, whatsappMedico } from './lib.ts';
+import { ajustes, correo, correosAdmin, correosPedido, db, enlacePaciente, exige, fechaDia, fechaLarga, hoyMx, J, ok, pesos, stripe, whatsappMedico } from './lib.ts';
 import { cronMensajes } from './mensajes.ts';
 import { avisarSeguimiento } from './paciente.ts';
-import { articulosPaquete, correoPago, correoVisita, esServicio, finalizarPago, problemaPaquete, rxValida } from './pedidos.ts';
+import { seguirOfertas } from './seguimiento.ts';
+import { DONDE } from './zonas.ts';
+import { articulosPaquete, avisarPedido, correoPago, correoVisita, esServicio, finalizarPago, problemaPaquete, rxValida } from './pedidos.ts';
 
 const P = 'https://app.apolofarmacia.com.mx';
 const paso = async (n: string, f: () => Promise<unknown>) => { try { await f(); } catch (e) { console.error(`[telesalud] cron ${n}:`, (e as Error)?.message || e); } };
@@ -26,6 +28,15 @@ export const avisos = async () => {
   return { medicos: al?.length || 0, sin_medico: ad?.length || 0 };
 };
 
+// A renewal that cannot be charged: tell admins, at most once a day, until someone fixes it.
+const detenida = async (sub: J, s: J, por: string) => {
+  const antes = sub.detenida_aviso_at; if (antes && Date.parse(antes) > Date.now() - 864e5) return;
+  const q = db.from('tele_subscriptions').update({ detenida_aviso_at: new Date().toISOString() }).eq('id', sub.id);
+  const data = ok(await (antes ? q.eq('detenida_aviso_at', antes) : q.is('detenida_aviso_at', null)).select('id, customers(full_name,phone), tele_packages(nombre)').maybeSingle()) as J | null;
+  if (data) await correo(await correosPedido(s), 'No se pudo cobrar un pedido mensual', { titulo: 'Un pedido mensual está detenido', parrafos: [`Paciente: ${(data as J).customers?.full_name || ''}. Teléfono: ${(data as J).customers?.phone || ''}`, `Paquete: ${(data as J).tele_packages?.nombre}`, por, 'No se enviará nada hasta que pase el cobro. Lo intentamos de nuevo de forma automática.'], boton: ['Ver renovaciones', `${P}/admin/telesalud?ver=suscripciones`], pie: 'Aviso interno con datos personales. No lo reenvíes.' });
+};
+const avanzar = (sub: J) => db.from('tele_subscriptions').update({ periodo: sub.periodo + 1, intentos: 0, detenida_aviso_at: null, proximo_cobro: new Date(Date.parse(sub.proximo_cobro) + sub.dias * 864e5).toISOString() }).eq('id', sub.id).eq('periodo', sub.periodo);
+
 const renovar = async (sub: J, s: J) => {
   const { data: c } = await db.from('tele_consults').select('*').eq('id', sub.consult_id).single(); const link = await enlacePaciente(sub.consult_id, 'paquetes');
   const rx = sub.prescription_id ? (await db.from('prescriptions').select('*').eq('id', sub.prescription_id).single()).data : null; const p = ok(await db.from('tele_packages').select('*').eq('id', sub.package_id).single()) as J;
@@ -33,26 +44,30 @@ const renovar = async (sub: J, s: J) => {
     const { data } = await db.from('tele_subscriptions').update({ estado: 'terminada' }).eq('id', sub.id).eq('estado', 'activa').select('id').maybeSingle();
     if (data) await correo(c!.email, 'Tu renovación terminó', { titulo: sub.prescription_id ? 'Tu receta ya no está vigente' : 'Tu renovación llegó a su fecha final', parrafos: [sub.prescription_id ? 'Por eso no hicimos ningún cobro. Agenda un seguimiento con tu médico para continuar tu tratamiento.' : 'No haremos más cobros. Agenda un seguimiento con tu médico para continuar.'], boton: ['Agendar seguimiento', link] }); return;
   }
+  const mes = sub.periodo + 1; // the first order was month 1
+  // Already paid but the date did not move (cut in between): never charge the same month twice.
+  if ((await db.from('tele_orders').select('id').eq('subscription_id', sub.id).eq('mes', mes).eq('estado', 'pagado').maybeSingle()).data) { await avanzar(sub); return; }
   // No charge without the ≥5-day notice for THIS date (LFPC art. 76 Bis VIII).
   if (!sub.aviso_enviado_para || Date.parse(sub.aviso_enviado_para) !== Date.parse(sub.proximo_cobro)) return;
   const items = await articulosPaquete(p.id); const prob = problemaPaquete({ ...p, estado: 'activo' }, items);
-  if (prob) { await db.from('tele_subscriptions').update({ proximo_cobro: sub.proximo_cobro }).eq('id', sub.id); await correo(await correosAdmin(s), 'Renovación detenida por existencias', { titulo: 'No se cobró una renovación', parrafos: [`${p.nombre}: ${prob}. Se intentará de nuevo cuando haya existencia.`], pie: 'Aviso interno.' }); throw new Error('sin existencia'); }
+  if (prob) return await detenida(sub, s, `${prob}.`);
   const { data: ult } = await db.from('tele_orders').select('direccion,cp').eq('subscription_id', sub.id).not('direccion', 'is', null).order('created_at', { ascending: false }).limit(1).maybeSingle();
-  if (!ult && items.length) return; // products need an address; a service package does not
+  if (!ult && items.length) return await detenida(sub, s, 'El paciente nunca escribió su dirección de entrega. Llámale para que la agregue desde su enlace.'); // a service package needs none
   let { data: o } = await db.from('tele_orders').select('*').eq('subscription_id', sub.id).eq('tipo', 'renovacion').eq('estado', 'por_pagar').maybeSingle();
   if (!o) { const t = Number(sub.precio), lista = items.reduce((a, i) => a + Number(i.inventory.price) * i.cantidad, 0), f = lista > t ? t / lista : 1;
-    o = ok(await db.from('tele_orders').insert({ org_id: sub.org_id, consult_id: sub.consult_id, customer_id: sub.customer_id, doctor_id: c!.doctor_id, oferta: p.oferta, tipo: 'renovacion', package_id: p.id, prescription_id: sub.prescription_id, subscription_id: sub.id, nombre: `${p.nombre} (renovación)`,
+    o = ok(await db.from('tele_orders').insert({ org_id: sub.org_id, consult_id: sub.consult_id, customer_id: sub.customer_id, doctor_id: c!.doctor_id, oferta: p.oferta, tipo: 'renovacion', package_id: p.id, prescription_id: sub.prescription_id, subscription_id: sub.id, mes, nombre: `${p.nombre} (mes ${mes})`,
       renglones: items.map((i) => ({ inventory_id: i.inventory_id, name: i.inventory.name, cantidad: i.cantidad, precio: Math.floor(Number(i.inventory.price) * f * 100) / 100, receta: i.es_receta })), subtotal: t, envio: 0, total: t, cp: ult?.cp || null, direccion: ult?.direccion || null, estado: 'por_pagar' }).select('*').single()); }
   let pi: J | null = null;
   try { pi = await stripe('POST', 'payment_intents', { amount: String(Math.round(Number(o!.total) * 100)), currency: 'mxn', customer: sub.stripe_customer_id, payment_method: sub.stripe_payment_method, 'allowed_payment_method_types[]': 'card', off_session: 'true', confirm: 'true', description: `Farmacia Apolo renovación T-${o!.folio}`, 'metadata[tele_order]': o!.id }, `tele-renov-${sub.id}-${sub.periodo}-${sub.intentos}`); }
-  catch (e) { const d = (e as J).detalle; if (d?.type !== 'card_error') throw e; }
+  catch (e) { const d = (e as J).detalle; if (d?.type !== 'card_error') { await detenida(sub, s, 'Hubo un error técnico al cobrar con Stripe.'); throw e; } }
   if (pi?.status === 'succeeded') {
     ok(await db.from('tele_orders').update({ stripe_payment_intent: pi.id }).eq('id', o!.id).select('id'));
     await finalizarPago({ ...o!, stripe_payment_intent: pi.id }, pi);
-    await db.from('tele_subscriptions').update({ periodo: sub.periodo + 1, intentos: 0, proximo_cobro: new Date(Date.parse(sub.proximo_cobro) + sub.dias * 864e5).toISOString() }).eq('id', sub.id).eq('periodo', sub.periodo);
+    await avanzar(sub);
   } else {
     const n = sub.intentos + 1; await db.from('tele_subscriptions').update({ intentos: n, ...(n >= 3 ? { estado: 'pago_fallido' } : {}) }).eq('id', sub.id);
     if (n >= 3) await db.from('tele_orders').update({ estado: 'cancelado' }).eq('id', o!.id).eq('estado', 'por_pagar');
+    if (n >= 3) await correo(await correosPedido(s), 'Terminó un programa mensual por falta de pago', { titulo: 'El banco rechazó el cobro tres veces', parrafos: [`Paquete: ${p.nombre}, mes ${mes}. No se enviará nada este mes y no habrá más intentos.`, 'Llámale al paciente si quiere continuar.'], boton: ['Ver renovaciones', `${P}/admin/telesalud?ver=suscripciones`], pie: 'Aviso interno.' });
     await correo(c!.email, 'No pudimos renovar tu paquete', { titulo: 'Tu banco no aceptó el cobro', parrafos: [n >= 3 ? 'Detuvimos la renovación y no haremos más intentos. Escríbenos o habla con tu médico para continuar.' : 'Lo intentaremos otra vez mañana. Si prefieres, puedes cancelar la renovación sin costo.'], boton: ['Ver mi paquete', link] });
   }
 };
@@ -63,6 +78,7 @@ export const mantenimiento = async () => {
     for (const o of ok(await db.from('tele_orders').select('*').eq('estado', 'por_pagar').neq('tipo', 'renovacion').not('stripe_payment_intent', 'is', null).gte('created_at', iso(ahora - 40 * 864e5)).order('created_at', { ascending: false }).limit(60)) as J[])
       await paso('pago', async () => { const pi = await stripe('GET', 'payment_intents/' + o.stripe_payment_intent); if (pi.status === 'succeeded') await finalizarPago(o, pi); });
     for (const o of ok(await db.from('tele_orders').select('id,tele_consults!inner(email)').not('tele_consults.email', 'is', null).eq('estado', 'pagado').is('correo_pago_at', null).limit(50)) as J[]) await paso('recibo', () => correoPago(o.id));
+    for (const o of ok(await db.from('tele_orders').select('id').eq('estado', 'pagado').is('aviso_pedido_at', null).gt('pagado_at', iso(ahora - 2 * 864e5)).limit(50)) as J[]) await paso('aviso de pedido', () => avisarPedido(o.id));
   });
   await paso('visitas', async () => { for (const c of ok(await db.from('tele_consults').select('id').eq('estado', 'completada').not('email', 'is', null).lt('terminada_at', iso(ahora - 3 * 60000)).gt('terminada_at', iso(ahora - 3 * 864e5)).order('terminada_at', { ascending: false }).limit(100) /* correoVisita sends only what is new: a receta signed later, a mail that failed */) as J[]) await paso('visita', () => correoVisita(c.id));
     // the doctor closed the page right after the note: the follow-up email still goes out
@@ -80,7 +96,8 @@ export const mantenimiento = async () => {
   await paso('direcciones', async () => { // paid, no address after an hour: one reminder
     for (const o of ok(await db.from('tele_orders').select('id,folio,consult_id,tele_consults!inner(email)').not('tele_consults.email', 'is', null).eq('estado', 'pagado').is('direccion', null).neq('tipo', 'laboratorio').neq('entrega', 'servicio').is('aviso_pago_enviado_at', null).lt('pagado_at', iso(ahora - 36e5)).limit(30)) as J[]) {
       const { data } = await db.from('tele_orders').update({ aviso_pago_enviado_at: iso(ahora) }).eq('id', o.id).is('aviso_pago_enviado_at', null).select('id').maybeSingle(); if (!data) continue; const { data: c } = await db.from('tele_consults').select('email').eq('id', o.consult_id).single();
-      await correo(c!.email, `Falta tu dirección para el pedido T-${o.folio}`, { titulo: '¿A dónde lo enviamos?', parrafos: ['Tu pedido está listo para prepararse; solo falta tu dirección en la Ciudad de México.'], boton: ['Agregar mi dirección', await enlacePaciente(o.consult_id, 'pedidos')] }); } });
+      await correo(c!.email, `Falta tu dirección para el pedido T-${o.folio}`, { titulo: '¿A dónde lo enviamos?', parrafos: ['Tu pedido está listo para prepararse; solo falta tu dirección. Entregamos en ' + DONDE + '.'], boton: ['Agregar mi dirección', await enlacePaciente(o.consult_id, 'pedidos')] }); } });
+  await paso('ahora no', () => seguirOfertas(s)); // after «pagos», so a payment just made stops it
   await paso('mensajes', async () => { // unread for 5+ minutes → one email per recipient, no content
     const { data } = await db.from('tele_messages').update({ aviso_enviado_at: iso(ahora) }).is('leido_at', null).is('aviso_enviado_at', null).lt('created_at', iso(ahora - 5 * 60000)).select('customer_id,hilo,doctor_id,de'); const vis = new Set<string>();
     for (const m of data || []) { const k = m.de === 'paciente' ? (m.doctor_id || 'soporte') : 'p' + m.customer_id; if (vis.has(k)) continue; vis.add(k);
@@ -92,6 +109,7 @@ export const mantenimiento = async () => {
       if (x.aviso_enviado_para && Date.parse(x.aviso_enviado_para) === Date.parse(x.proximo_cobro)) continue; if (String(x.proximo_cobro).slice(0, 10) > x.vence) continue;
       // Late notice (outage): push the charge so the 5 full days are always respected.
       const cobro = Date.parse(x.proximo_cobro) < ahora + 5 * 864e5 ? iso(ahora + 5.2 * 864e5) : x.proximo_cobro; const { data: c } = await db.from('tele_consults').select('email').eq('id', x.consult_id).single();
+      if (!c?.email) { await detenida(x, s, 'El paciente nunca dejó su correo y no podemos avisarle del cobro. Llámale para que complete sus datos.'); continue; }
       const env = await correo(c!.email, 'Aviso: se acerca tu renovación', { titulo: 'Tu paquete se renueva pronto', parrafos: [`El ${fechaDia(cobro)} cobraremos ${pesos(x.precio)} MXN a tu tarjeta por ${x.tele_packages?.nombre}.`, 'Si no quieres continuar, cancélalo antes de esa fecha: es inmediato y sin costo.'], boton: ['Ver o cancelar', await enlacePaciente(x.consult_id, 'paquetes')] });
       if (env) await db.from('tele_subscriptions').update({ proximo_cobro: cobro, aviso_enviado_para: cobro }).eq('id', x.id).eq('estado', 'activa'); } });
   await paso('renovaciones', async () => {

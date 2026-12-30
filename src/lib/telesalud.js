@@ -28,7 +28,7 @@ export const activarSonido = async () => {
   return audio.state === 'running';
 };
 export const sonidoListo = () => audio?.state === 'running';
-const timbre = () => {
+export const timbre = () => {
   if (!sonidoListo()) return;
   [[880, 0], [1175, 0.22], [880, 0.44]].forEach(([hz, t]) => {
     const o = audio.createOscillator(); const g = audio.createGain(); const i = audio.currentTime + t;
