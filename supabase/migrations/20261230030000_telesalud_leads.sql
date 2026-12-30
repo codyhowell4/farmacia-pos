@@ -47,8 +47,14 @@ language sql stable security definer set search_path = public as $$
       or (c.estado = 'espera' and c.en_cola_desde > now() - interval '2 hours')))
 $$;
 
--- p_doctor: what that doctor may see, the free pile and their own. A lead owned by someone else is not in the answer
--- at all, so its phone never leaves the server. null = admin, everyone.
+-- Phones and emails someone typed inside a note, name or reason.
+create or replace function tele_sin_contacto(p text) returns text language sql immutable as $$
+  select regexp_replace(regexp_replace(p, '\S+@\S+', '[correo oculto]', 'g'), '(\+?\d[\s().-]*){9,}\d', '[número oculto]', 'g')
+$$;
+
+-- p_doctor: what that doctor may see, the free pile and their own. The free pile carries no phone or email: they come
+-- only with the claim, so two doctors never hold the same number. A lead owned by someone else is not in the answer
+-- at all. null = admin, everything.
 create or replace function tele_leads_lista(p_org uuid, p_doctor uuid default null)
 returns table (id uuid, nombre text, telefono text, email text, oferta text, motivo text, origen text, importado boolean, fecha timestamptz, quiere_ahora boolean,
   estado text, estado_at timestamptz, estado_por text, nota text, nota_at timestamptz, nota_por text,
@@ -58,10 +64,11 @@ language sql stable security definer set search_path = public as $$
     select distinct on (x.telefono) x.*, max(x.quiere_ahora_at) over (partition by x.telefono) as ahora
       from tele_leads x where x.org_id = p_org and not x.es_prueba
      order by x.telefono, (x.importado_at is not null), x.created_at desc)
-  select l.id, l.nombre, l.telefono, case when p_doctor is null or t.vivo then l.email end, l.oferta, coalesce(o.nombre, l.motivo),
+  select l.id, case when t.ve then l.nombre else tele_sin_contacto(l.nombre) end, case when t.ve then l.telefono end, case when t.ve then l.email end, l.oferta,
+    case when t.ve then coalesce(o.nombre, l.motivo) else tele_sin_contacto(coalesce(o.nombre, l.motivo)) end,
     case when l.importado_at is not null then coalesce(l.origen->>'fuente', 'Lista') when nullif(l.origen->>'utm_campaign', '') is not null then 'Anuncio: ' || (l.origen->>'utm_campaign') else 'Página web' end,
     l.importado_at is not null, greatest(l.created_at, l.ahora), l.ahora is not null,
-    s.estado, s.estado_at, pe.full_name, s.nota, s.nota_at, pn.full_name, s.contacto_at, pc.full_name, s.contacto_via,
+    s.estado, s.estado_at, pe.full_name, case when t.ve then s.nota else tele_sin_contacto(s.nota) end, s.nota_at, pn.full_name, s.contacto_at, pc.full_name, s.contacto_via,
     case when t.vivo then s.tomado_por end, case when t.vivo then pt.full_name end, case when t.vivo then s.tomado_at end, case when t.vivo then tele_lead_vence(s.tomado_at) end,
     (select case when c.estado = 'agendada' and c.por_confirmar then 'sin_confirmar' when c.estado = 'cancelada' and c.gestion is distinct from 'no_asistio' and c.aceptada_at is null then 'cancelo' else 'no_llego' end from tele_consults c
       where c.org_id = l.org_id and c.telefono = l.telefono and not c.es_prueba and c.programada is not null order by c.created_at desc limit 1)
@@ -70,7 +77,7 @@ language sql stable security definer set search_path = public as $$
     left join tele_lead_seguimiento s on s.org_id = l.org_id and s.telefono = l.telefono
     left join profiles pe on pe.id = s.estado_por left join profiles pn on pn.id = s.nota_por
     left join profiles pc on pc.id = s.contacto_por left join profiles pt on pt.id = s.tomado_por
-    cross join lateral (select coalesce(tele_lead_vivo(s), false) as vivo) t
+    cross join lateral (select v.vivo, p_doctor is null or (v.vivo and s.tomado_por = p_doctor) as ve from (select coalesce(tele_lead_vivo(s), false) as vivo) v) t
    where not tele_lead_con_cita(l.org_id, l.telefono, l.email)
      and (p_doctor is null or (s.estado is distinct from 'no_interesa' and (not t.vivo or s.tomado_por = p_doctor)))
    order by greatest(l.created_at, l.ahora) desc, l.id
@@ -132,13 +139,13 @@ end $$;
 -- Calls, notes and owners, newest first. A doctor can read it for the free pile and their own leads.
 create or replace function tele_lead_historia(p_org uuid, p_lead uuid, p_doctor uuid default null) returns table (tipo text, texto text, por text, created_at timestamptz)
 language plpgsql stable security definer set search_path = public as $$
-declare v_tel text;
+declare v_tel text; v_ve boolean;
 begin
-  select l.telefono into v_tel from tele_leads l left join tele_lead_seguimiento s on s.org_id = l.org_id and s.telefono = l.telefono
+  select l.telefono, p_doctor is null or coalesce(s.tomado_por = p_doctor and tele_lead_vivo(s), false) into v_tel, v_ve from tele_leads l left join tele_lead_seguimiento s on s.org_id = l.org_id and s.telefono = l.telefono
    where l.id = p_lead and l.org_id = p_org and (p_doctor is null or (not l.es_prueba and s.estado is distinct from 'no_interesa'
      and (s.telefono is null or s.tomado_por = p_doctor or not tele_lead_vivo(s))));
   if v_tel is null then raise exception 'SIN_TOMAR'; end if;
-  return query select h.tipo, h.texto, p.full_name, h.created_at from tele_lead_historial h left join profiles p on p.id = h.por
+  return query select h.tipo, case when v_ve then h.texto else tele_sin_contacto(h.texto) end, p.full_name, h.created_at from tele_lead_historial h left join profiles p on p.id = h.por
     where h.org_id = p_org and h.telefono = v_tel order by h.id desc limit 60;
 end $$;
 
@@ -191,9 +198,9 @@ begin
   get diagnostics n = row_count; return n;
 end $$;
 
-revoke all on function tele_lead_con_cita(uuid, text, text), tele_leads_lista(uuid, uuid), tele_lead_historia(uuid, uuid, uuid), tele_lead_vence(timestamptz), tele_lead_vivo(tele_lead_seguimiento), tele_lead_accion(uuid, uuid, uuid, boolean, text, text),
+revoke all on function tele_lead_con_cita(uuid, text, text), tele_leads_lista(uuid, uuid), tele_lead_historia(uuid, uuid, uuid), tele_lead_vence(timestamptz), tele_sin_contacto(text), tele_lead_vivo(tele_lead_seguimiento), tele_lead_accion(uuid, uuid, uuid, boolean, text, text),
   tele_agendar_lead(uuid, uuid, uuid, timestamptz, text, text, uuid, text), tele_leads_conocidos(uuid, text[]), tele_leads_importar(uuid, uuid, jsonb) from public, anon, authenticated;
-grant execute on function tele_lead_con_cita(uuid, text, text), tele_leads_lista(uuid, uuid), tele_lead_historia(uuid, uuid, uuid), tele_lead_vence(timestamptz), tele_lead_vivo(tele_lead_seguimiento), tele_lead_accion(uuid, uuid, uuid, boolean, text, text),
+grant execute on function tele_lead_con_cita(uuid, text, text), tele_leads_lista(uuid, uuid), tele_lead_historia(uuid, uuid, uuid), tele_lead_vence(timestamptz), tele_sin_contacto(text), tele_lead_vivo(tele_lead_seguimiento), tele_lead_accion(uuid, uuid, uuid, boolean, text, text),
   tele_agendar_lead(uuid, uuid, uuid, timestamptz, text, text, uuid, text), tele_leads_conocidos(uuid, text[]), tele_leads_importar(uuid, uuid, jsonb) to service_role;
 
 -- Same funnel functions as before, without imported lists or the visits booked from them.

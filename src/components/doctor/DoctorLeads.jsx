@@ -57,7 +57,7 @@ const Detalle = ({ x, mio, ahora, doctor, hacer, agendar, cerrar }) => {
   const marcar = (k) => { if (k === 'no_interesa' && !window.confirm(`¿Marcar que a ${x.nombre} no le interesa? Sale de la lista y ya no regresa.`)) return; hacer('dr_lead_estado', x, { estado: x.estado === k ? null : k }).then((ok) => ok && k === 'no_interesa' && cerrar()); };
   return <>
     <DialogHeader><DialogTitle className="pr-6 text-left text-xl">{x.nombre}</DialogTitle><p className="text-left text-sm text-slate-600">{x.motivo || 'Motivo sin indicar'} · {x.origen} · {fechaHora(x.fecha)}</p></DialogHeader>
-    <div className="space-y-1"><p className="text-lg font-semibold tabular-nums text-slate-900">{telBonito(x.telefono)}</p>{mio && <Plazo x={x} ahora={ahora} />}</div>
+    <div className="space-y-1">{mio ? <><p className="text-lg font-semibold tabular-nums text-slate-900">{telBonito(x.telefono)}</p>{x.email && <p className="break-all text-slate-800">{x.email}</p>}<Plazo x={x} ahora={ahora} /></> : <p className="text-sm text-slate-700">Al tomarlo verás su celular y su correo.</p>}</div>
     {!mio ? <Button className="h-12 w-full" onClick={() => hacer('dr_lead_tomar', x)}>Tomar</Button> : <>
       <div className="flex gap-2"><Contactar x={x} doctor={doctor} hacer={hacer} /></div>
       <Button variant="outline" className="h-12 w-full border-[#1E2A8A] text-[#1E2A8A]" onClick={agendar}><CalendarPlus className="mr-2 h-4 w-4" />Agendar cita</Button>
@@ -77,17 +77,17 @@ const DoctorLeads = () => {
   const tomar = async (accion, x, ...r) => { const ok = await hacer(accion, x, ...r); if (ok && accion === 'dr_lead_tomar') { setVer('mios'); setAbierto(x.id); toast.success(`${x.nombre} quedó a tu cargo por 3 días.`); } return ok; };
   const abrir = (x, a = false) => { setAbierto(x.id); setAgenda(a); }; const cerrar = () => { setAbierto(null); setAgenda(false); };
   const grupos = { disponibles: (x) => !x.tomado_id, mios: (x) => x.tomado_id === d.yo };
-  const cuantos = (k) => d.leads.filter(grupos[k]).length; const lista = d ? filtrar(d.leads.filter(grupos[ver]), q) : []; const doctor = user?.name || 'tu médico';
+  const cuantos = (k) => d.leads.filter(grupos[k]).length; const lista = d ? filtrar(d.leads.filter(grupos[ver]), q) : []; const doctor = user?.name || 'tu médico'; const busca = ver === 'mios' ? 'Buscar por nombre, celular o motivo' : 'Buscar por nombre o motivo';
   if (d && ver === 'mios') lista.sort((a, b) => (a.vence_at < b.vence_at ? -1 : 1)); // the one that runs out first, on top
   const x = d && abierto && d.leads.find((l) => l.id === abierto); const mio = x && x.tomado_id === d.yo;
   return <div className="space-y-4">
-    <div><h2 className="text-2xl font-bold text-slate-900">Leads</h2><p className="text-slate-600">{ver === 'mios' ? 'Solo tú puedes llamarles. Si en 3 días no agendan cita, regresan a Disponibles.' : 'Personas que pidieron informes y no tienen cita. Toca «Tomar» y quedan a tu cargo por 3 días.'}</p></div>
+    <div><h2 className="text-2xl font-bold text-slate-900">Leads</h2><p className="text-slate-600">{ver === 'mios' ? 'Solo tú puedes llamarles. Si en 3 días no agendan cita, regresan a Disponibles.' : 'Personas que pidieron informes y no tienen cita. Toca «Tomar» para ver su celular; quedan a tu cargo por 3 días.'}</p></div>
     {!d ? <p className="text-slate-600">{falla || 'Cargando…'}</p> : <>
       {falla && <p role="alert" className="text-sm text-red-700">No pudimos actualizar la lista. {falla}</p>}
       <div className="flex flex-wrap gap-2"><div className="grid w-full grid-cols-2 gap-1 rounded-lg bg-slate-200 p-1 sm:w-auto">{[['disponibles', 'Disponibles'], ['mios', 'Mis leads']].map(([k, t]) => <button key={k} type="button" aria-pressed={ver === k} onClick={() => { setVer(k); setN(50); }} className={`min-h-[44px] rounded-md px-5 text-sm font-semibold ${ver === k ? 'bg-[#1E2A8A] text-white' : 'text-slate-800'}`}>{t} ({cuantos(k)})</button>)}</div>
-        <div className="relative min-w-[200px] flex-1"><Search className="absolute left-3 top-[18px] h-4 w-4 text-slate-500" /><Input aria-label="Buscar por nombre, celular o motivo" placeholder="Buscar" className="h-[52px] bg-white pl-9 text-base" value={q} onChange={(e) => setQ(e.target.value)} /></div></div>
+        <div className="relative min-w-[200px] flex-1"><Search className="absolute left-3 top-[18px] h-4 w-4 text-slate-500" /><Input aria-label={busca} placeholder={busca} className="h-[52px] bg-white pl-9 text-base" value={q} onChange={(e) => setQ(e.target.value)} /></div></div>
       {!lista.length ? <p className="rounded-xl border border-slate-200 bg-white p-6 text-slate-600">{q ? 'Nadie coincide con tu búsqueda.' : ver === 'mios' ? 'Todavía no tienes leads. Toma uno en Disponibles.' : 'No hay nadie disponible por ahora.'}</p>
-        : <ul className="space-y-3">{lista.slice(0, n).map((l) => <li key={l.telefono} className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center">
+        : <ul className="space-y-3">{lista.slice(0, n).map((l) => <li key={l.id} className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center">
           <LeadInfo x={l}>{ver === 'mios' && <Plazo x={l} ahora={d.ahora} />}</LeadInfo>
           <div className="flex shrink-0 gap-2">{ver === 'mios' ? <><Contactar x={l} doctor={doctor} hacer={hacer} /><Button variant="outline" className="h-12" onClick={() => abrir(l)}>Abrir</Button></>
             : <><Button className="h-12 flex-1 sm:w-28 sm:flex-none" onClick={() => tomar('dr_lead_tomar', l)}>Tomar</Button><Button variant="outline" className="h-12" onClick={() => abrir(l)}>Ver</Button></>}</div></li>)}</ul>}

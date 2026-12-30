@@ -329,7 +329,12 @@ do $$
 declare o uuid := pg_temp.id('org'); a uuid := pg_temp.id('docA'); b uuid := pg_temp.id('docB'); ad uuid := pg_temp.id('admin'); l uuid; m text; antes text; v timestamptz; c uuid := gen_random_uuid(); ap uuid;
 begin
   insert into tele_leads (org_id, nombre, telefono) values (o, 'Prueba Lead', '5500000097') returning id into l;
+  update tele_leads set email = 'lead@prueba.invalid' where id = l; perform tele_lead_accion(o, l, ad, true, 'nota', 'Mejor al 55 0000-0097 o lead@prueba.invalid, tarde');
+  insert into t_res (prueba, ok, detalle) select 'leads: disponible sin celular ni correo', x::text !~ '0097|lead@' and x.nombre = 'Prueba Lead' and x.nota like 'Mejor al %oculto% tarde', x.nota from tele_leads_lista(o, a) x where x.id = l;
+  insert into t_res (prueba, ok) select 'leads: historial sin celular ni correo', count(*) > 0 and bool_and(coalesce(texto, '') !~ '0097|lead@') from tele_lead_historia(o, l, a);
+  insert into t_res (prueba, ok) select 'leads: el administrador sí los ve', x.telefono = '5500000097' and x.email = 'lead@prueba.invalid' and x.nota like '%0097%' from tele_leads_lista(o) x where x.id = l;
   perform tele_lead_accion(o, l, a, false, 'tomar');
+  insert into t_res (prueba, ok) select 'leads: al tomarlo se ven', x.telefono = '5500000097' and x.email = 'lead@prueba.invalid' from tele_leads_lista(o, a) x where x.id = l;
   begin perform tele_lead_accion(o, l, b, false, 'tomar'); m := 'pasó'; exception when others then m := sqlerrm; end;
   insert into t_res (prueba, ok, detalle) values ('leads: un solo responsable', m = 'TOMADO', m);
   insert into t_res (prueba, ok) values ('leads: el otro médico no lo recibe', not exists (select 1 from tele_leads_lista(o, b) x where x.id = l) and exists (select 1 from tele_leads_lista(o, a) x where x.id = l and x.tomado_id = a));
@@ -351,7 +356,7 @@ begin
   insert into t_res (prueba, ok) values ('leads: lista subida, sin repetidos', tele_leads_importar(o, ad, '[{"nombre":"Lista","telefono":"5500000096"},{"nombre":"Lista","telefono":"5500000096"},{"nombre":"Ya","telefono":"5500000097"}]') = 1);
   insert into t_res (prueba, ok) select 'leads: la lista no cambia el embudo', antes = string_agg(x::text, ';') || tele_embudo_completo(o, now() - interval '30 days', now() + interval '1 day')::text from tele_embudo(o) x;
   insert into t_res (prueba, ok, detalle) select 'leads: cerrado al navegador', count(*) = 0, string_agg(n, ', ') from (
-    select p.oid::regprocedure::text from pg_proc p where p.proname ~ '^tele_(lead|agendar_lead)' and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))
+    select p.oid::regprocedure::text from pg_proc p where p.proname ~ '^tele_(lead|agendar_lead|sin_contacto)' and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))
     union all select r.relname from pg_class r where r.relname in ('tele_leads', 'tele_lead_seguimiento', 'tele_lead_historial') and (not r.relrowsecurity or has_table_privilege('anon', r.oid, 'select,insert,update,delete') or has_table_privilege('authenticated', r.oid, 'select,insert,update,delete'))) x(n);
 end $$;
 select n, prueba, ok, detalle from t_res order by ok, n;
