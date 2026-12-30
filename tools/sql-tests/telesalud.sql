@@ -324,5 +324,35 @@ begin
   insert into t_res (prueba, ok, detalle) values ('zona de entrega: límites', mal is null, mal);
   insert into t_res (prueba, ok) select 'bajas de correo: cerradas al navegador', relrowsecurity and not has_table_privilege('anon', oid, 'select,insert,update,delete') and not has_table_privilege('authenticated', oid, 'select,insert,update,delete') from pg_class where relname = 'tele_correo_bajas';
 end $$;
+-- leads: one owner, 72 hours, hidden from the rest, lists out of the funnel
+do $$
+declare o uuid := pg_temp.id('org'); a uuid := pg_temp.id('docA'); b uuid := pg_temp.id('docB'); ad uuid := pg_temp.id('admin'); l uuid; m text; antes text; v timestamptz; c uuid := gen_random_uuid(); ap uuid;
+begin
+  insert into tele_leads (org_id, nombre, telefono) values (o, 'Prueba Lead', '5500000097') returning id into l;
+  perform tele_lead_accion(o, l, a, false, 'tomar');
+  begin perform tele_lead_accion(o, l, b, false, 'tomar'); m := 'pasó'; exception when others then m := sqlerrm; end;
+  insert into t_res (prueba, ok, detalle) values ('leads: un solo responsable', m = 'TOMADO', m);
+  insert into t_res (prueba, ok) values ('leads: el otro médico no lo recibe', not exists (select 1 from tele_leads_lista(o, b) x where x.id = l) and exists (select 1 from tele_leads_lista(o, a) x where x.id = l and x.tomado_id = a));
+  update tele_lead_seguimiento set tomado_at = now() - interval '71 hours' where telefono = '5500000097' returning tomado_at into v;
+  perform tele_lead_accion(o, l, a, false, 'contacto', 'llamada'); perform tele_lead_accion(o, l, a, false, 'nota', 'Prueba'); perform tele_lead_accion(o, l, a, false, 'tomar');
+  insert into t_res (prueba, ok) select 'leads: la actividad no extiende el plazo', tomado_at = v from tele_lead_seguimiento where telefono = '5500000097';
+  update tele_lead_seguimiento set tomado_at = now() - interval '72 hours' where telefono = '5500000097';
+  insert into t_res (prueba, ok) select 'leads: a las 72 h regresa con nota', x.tomado_id is null and x.nota = 'Prueba' and x.contacto_por is not null from tele_leads_lista(o, b) x where x.id = l;
+  begin perform tele_agendar_lead(o, l, a, now() + interval '2 days', 'lead@prueba.invalid', 'zz_prueba', c, 'lead'); m := 'pasó'; exception when others then m := sqlerrm; end;
+  insert into t_res (prueba, ok, detalle) values ('leads: vencido no agenda', m = 'SIN_TOMAR', m);
+  perform tele_lead_accion(o, l, b, false, 'tomar'); ap := tele_agendar_lead(o, l, b, now() + interval '40 days', 'lead@prueba.invalid', 'zz_prueba', c, 'lead');
+  insert into t_res (prueba, ok) select 'leads: cita confirmada y datos pendientes', x.estado = 'agendada' and x.datos_pendientes and not x.por_confirmar and x.doctor_id = b and y.status = 'confirmed' and not exists (select 1 from tele_leads_lista(o) z where z.id = l) from tele_consults x join appointments y on y.id = x.appointment_id where x.id = c;
+  update appointments set status = 'cancelled' where id = ap;
+  insert into t_res (prueba, ok) select 'leads: cancelada, regresa sin responsable', x.tomado_id is null and x.regreso = 'cancelo' from tele_leads_lista(o, a) x where x.id = l;
+  perform tele_lead_accion(o, l, a, false, 'tomar'); perform tele_lead_accion(o, l, a, false, 'estado', 'no_interesa');
+  begin perform tele_lead_accion(o, l, ad, true, 'asignar', a::text); m := 'pasó'; exception when others then m := sqlerrm; end;
+  insert into t_res (prueba, ok, detalle) values ('leads: no le interesa, no regresa', m = 'NO_INTERESA' and not exists (select 1 from tele_leads_lista(o, a) x where x.id = l) and exists (select 1 from tele_leads_lista(o) x where x.id = l), m);
+  select string_agg(x::text, ';') || tele_embudo_completo(o, now() - interval '30 days', now() + interval '1 day')::text into antes from tele_embudo(o) x;
+  insert into t_res (prueba, ok) values ('leads: lista subida, sin repetidos', tele_leads_importar(o, ad, '[{"nombre":"Lista","telefono":"5500000096"},{"nombre":"Lista","telefono":"5500000096"},{"nombre":"Ya","telefono":"5500000097"}]') = 1);
+  insert into t_res (prueba, ok) select 'leads: la lista no cambia el embudo', antes = string_agg(x::text, ';') || tele_embudo_completo(o, now() - interval '30 days', now() + interval '1 day')::text from tele_embudo(o) x;
+  insert into t_res (prueba, ok, detalle) select 'leads: cerrado al navegador', count(*) = 0, string_agg(n, ', ') from (
+    select p.oid::regprocedure::text from pg_proc p where p.proname ~ '^tele_(lead|agendar_lead)' and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))
+    union all select r.relname from pg_class r where r.relname in ('tele_leads', 'tele_lead_seguimiento', 'tele_lead_historial') and (not r.relrowsecurity or has_table_privilege('anon', r.oid, 'select,insert,update,delete') or has_table_privilege('authenticated', r.oid, 'select,insert,update,delete'))) x(n);
+end $$;
 select n, prueba, ok, detalle from t_res order by ok, n;
 rollback;

@@ -32,6 +32,12 @@ select distinct on (org_id, telefono) org_id, telefono, gestion, gestion_at, ges
 
 create or replace function tele_lead_vence(p_tomado timestamptz) returns timestamptz language sql immutable as $$ select p_tomado + interval '72 hours' $$;
 
+-- Still owned: under 72 hours, and no visit booked since. One that is booked and then falls through goes to the pile, not back to the owner.
+create or replace function tele_lead_vivo(s tele_lead_seguimiento) returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce(s.tomado_por is not null and tele_lead_vence(s.tomado_at) > now(), false)
+    and not exists (select 1 from tele_consults c where c.org_id = s.org_id and c.telefono = s.telefono and not c.es_prueba and c.programada is not null and c.created_at > s.tomado_at)
+$$;
+
 -- Upcoming, in progress or finished visit. Cancelled, not attended, or a time that went by without a visit does not count.
 create or replace function tele_lead_con_cita(p_org uuid, p_telefono text, p_email text) returns boolean
 language sql stable security definer set search_path = public as $$
@@ -64,7 +70,7 @@ language sql stable security definer set search_path = public as $$
     left join tele_lead_seguimiento s on s.org_id = l.org_id and s.telefono = l.telefono
     left join profiles pe on pe.id = s.estado_por left join profiles pn on pn.id = s.nota_por
     left join profiles pc on pc.id = s.contacto_por left join profiles pt on pt.id = s.tomado_por
-    cross join lateral (select coalesce(s.tomado_por is not null and tele_lead_vence(s.tomado_at) > now(), false) as vivo) t
+    cross join lateral (select coalesce(tele_lead_vivo(s), false) as vivo) t
    where not tele_lead_con_cita(l.org_id, l.telefono, l.email)
      and (p_doctor is null or (s.estado is distinct from 'no_interesa' and (not t.vivo or s.tomado_por = p_doctor)))
    order by greatest(l.created_at, l.ahora) desc, l.id
@@ -79,7 +85,7 @@ begin
   if l.id is null then raise exception 'NO_EXISTE'; end if;
   insert into tele_lead_seguimiento (org_id, telefono) values (p_org, l.telefono) on conflict do nothing;
   select * into s from tele_lead_seguimiento where org_id = p_org and telefono = l.telefono for update;
-  v_vivo := coalesce(s.tomado_por is not null and tele_lead_vence(s.tomado_at) > now(), false);
+  v_vivo := tele_lead_vivo(s);
   if p_accion in ('tomar', 'asignar') then
     if p_accion = 'asignar' and not p_admin then raise exception 'NO_EXISTE'; end if;
     if s.estado = 'no_interesa' then raise exception 'NO_INTERESA'; end if;
@@ -130,7 +136,7 @@ declare v_tel text;
 begin
   select l.telefono into v_tel from tele_leads l left join tele_lead_seguimiento s on s.org_id = l.org_id and s.telefono = l.telefono
    where l.id = p_lead and l.org_id = p_org and (p_doctor is null or (not l.es_prueba and s.estado is distinct from 'no_interesa'
-     and (s.tomado_por is null or s.tomado_por = p_doctor or tele_lead_vence(s.tomado_at) <= now())));
+     and (s.telefono is null or s.tomado_por = p_doctor or not tele_lead_vivo(s))));
   if v_tel is null then raise exception 'SIN_TOMAR'; end if;
   return query select h.tipo, h.texto, p.full_name, h.created_at from tele_lead_historial h left join profiles p on p.id = h.por
     where h.org_id = p_org and h.telefono = v_tel order by h.id desc limit 60;
@@ -147,7 +153,7 @@ begin
   if l.id is null then raise exception 'NO_EXISTE'; end if;
   if not exists (select 1 from tele_doctors t join profiles p on p.id = t.profile_id
                   where t.profile_id = p_doctor and t.estado = 'aprobado' and p.role = 'doctor' and p.deactivated_at is null) then raise exception 'MEDICO_NO_APROBADO'; end if;
-  if not exists (select 1 from tele_lead_seguimiento where org_id = p_org and telefono = l.telefono and tomado_por = p_doctor and tele_lead_vence(tomado_at) > now()) then raise exception 'SIN_TOMAR'; end if;
+  if not exists (select 1 from tele_lead_seguimiento s where s.org_id = p_org and s.telefono = l.telefono and s.tomado_por = p_doctor and tele_lead_vivo(s) for update) then raise exception 'SIN_TOMAR'; end if;
   if tele_lead_con_cita(p_org, l.telefono, null) then raise exception 'YA_TIENE_CITA'; end if;
   if p_inicio < now() + interval '15 minutes' then raise exception 'YA_PASO'; end if;
   if p_inicio > now() + interval '1 year' then raise exception 'MUY_LEJOS'; end if;
@@ -185,9 +191,9 @@ begin
   get diagnostics n = row_count; return n;
 end $$;
 
-revoke all on function tele_lead_con_cita(uuid, text, text), tele_leads_lista(uuid, uuid), tele_lead_historia(uuid, uuid, uuid), tele_lead_vence(timestamptz), tele_lead_accion(uuid, uuid, uuid, boolean, text, text),
+revoke all on function tele_lead_con_cita(uuid, text, text), tele_leads_lista(uuid, uuid), tele_lead_historia(uuid, uuid, uuid), tele_lead_vence(timestamptz), tele_lead_vivo(tele_lead_seguimiento), tele_lead_accion(uuid, uuid, uuid, boolean, text, text),
   tele_agendar_lead(uuid, uuid, uuid, timestamptz, text, text, uuid, text), tele_leads_conocidos(uuid, text[]), tele_leads_importar(uuid, uuid, jsonb) from public, anon, authenticated;
-grant execute on function tele_lead_con_cita(uuid, text, text), tele_leads_lista(uuid, uuid), tele_lead_historia(uuid, uuid, uuid), tele_lead_vence(timestamptz), tele_lead_accion(uuid, uuid, uuid, boolean, text, text),
+grant execute on function tele_lead_con_cita(uuid, text, text), tele_leads_lista(uuid, uuid), tele_lead_historia(uuid, uuid, uuid), tele_lead_vence(timestamptz), tele_lead_vivo(tele_lead_seguimiento), tele_lead_accion(uuid, uuid, uuid, boolean, text, text),
   tele_agendar_lead(uuid, uuid, uuid, timestamptz, text, text, uuid, text), tele_leads_conocidos(uuid, text[]), tele_leads_importar(uuid, uuid, jsonb) to service_role;
 
 -- Same funnel functions as before, without imported lists or the visits booked from them.
