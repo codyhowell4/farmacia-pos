@@ -19,7 +19,7 @@ alter table tele_subscriptions add column if not exists detenida_aviso_at timest
 comment on column tele_subscriptions.detenida_aviso_at is 'Last time admins were told this renewal cannot be charged (no stock, address or email). At most once a day.';
 
 alter table tele_settings add column if not exists pedidos_emails text, add column if not exists surtido_emails text,
-  add column if not exists seguimiento_activo boolean not null default true;
+  add column if not exists seguimiento_activo boolean not null default false; -- off until Cody approves the copy
 comment on column tele_settings.pedidos_emails is 'Who is emailed each paid order (owner). Comma separated; empty = every active admin.';
 comment on column tele_settings.surtido_emails is 'Who packs and delivers. Comma separated; empty = the support address.';
 
