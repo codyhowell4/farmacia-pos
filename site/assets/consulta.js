@@ -55,7 +55,7 @@
 
   var vivo = null, listo = null;
   function portal(t, v, entrar) {
-    dejarFila(); M.parar(); document.body.classList.add('en-consulta'); caja.innerHTML = ''; window.scrollTo(0, 0);
+    if (vivo) vivo.destruir(); dejarFila(); M.parar(); document.body.classList.add('en-consulta'); caja.innerHTML = ''; window.scrollTo(0, 0);
     vivo = T.montar(caja, { url: C.url, anon: C.anon, pk: C.pk, appUrl: C.appUrl, token: t, vista: v, entrar: entrar, colgo: leer('apolo_colgo') === t, alColgar: function (si) { guardar('apolo_colgo', si ? t : null); }, completar: function (c, enviar) { return completar(t, c, enviar); } });
   }
 

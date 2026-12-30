@@ -411,9 +411,10 @@
     };
     function mensaje(t) { var m = document.createElement('div'); m.className = 'ts-toast'; m.setAttribute('role', 'status'); m.textContent = t; document.body.appendChild(m); setTimeout(function () { m.remove(); }, 5000); }
     async function corre(fn, boton) { error(''); if (boton) boton.disabled = true; try { await fn(); } catch (e) { error(e.message); if (e.codigo === 'YA_PAGADO') { S.pantalla = ''; S.firma = null; ciclo(); } } finally { if (boton && boton.isConnected) boton.disabled = false; } }
-    el.addEventListener('click', function (ev) { var b = ev.target.closest('[data-a]'); if (!b || !el.contains(b) || !A[b.dataset.a]) return; var art = b.closest('[data-pedido]'); corre(function () { return A[b.dataset.a](b, art, art && buscar(art.dataset.pedido)); }, b); });
-    el.addEventListener('submit', function (ev) { var f = ev.target.closest('form[data-f]'); if (!f) return; ev.preventDefault(); var art = f.closest('[data-pedido]'); var d = {}; new FormData(f).forEach(function (v, k) { d[k] = v; }); corre(function () { return F[f.dataset.f](d, art, art && buscar(art.dataset.pedido), f); }, f.querySelector('.ts-btn')); });
-    el.addEventListener('change', function (ev) { var f = ev.target.closest('form[data-f=carrito]'); if (f) sumar(f.closest('[data-receta]').dataset.receta); });
+    // el outlives this screen: after destruir() the next one owns the taps
+    el.addEventListener('click', function (ev) { if (!vivo) return; var b = ev.target.closest('[data-a]'); if (!b || !el.contains(b) || !A[b.dataset.a]) return; var art = b.closest('[data-pedido]'); corre(function () { return A[b.dataset.a](b, art, art && buscar(art.dataset.pedido)); }, b); });
+    el.addEventListener('submit', function (ev) { if (!vivo) return; var f = ev.target.closest('form[data-f]'); if (!f) return; ev.preventDefault(); var art = f.closest('[data-pedido]'); var d = {}; new FormData(f).forEach(function (v, k) { d[k] = v; }); corre(function () { return F[f.dataset.f](d, art, art && buscar(art.dataset.pedido), f); }, f.querySelector('.ts-btn')); });
+    el.addEventListener('change', function (ev) { if (!vivo) return; var f = ev.target.closest('form[data-f=carrito]'); if (f) sumar(f.closest('[data-receta]').dataset.receta); });
     ciclo();
     return { destruir: function () { vivo = false; clearTimeout(reloj); clearInterval(tic); soltar(); el.innerHTML = ''; }, api: api };
   }

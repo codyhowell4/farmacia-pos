@@ -190,11 +190,11 @@ export const sala = async (c: J): Promise<string> => {
   const actual = await daily('GET', 'rooms/' + nombre);
   if (actual && (actual.config?.exp || 0) > ahora + 300) return actual.url;
   if (actual) await daily('DELETE', 'rooms/' + nombre);
-  const nueva = await daily('POST', 'rooms', {
+  let nueva: J | null; try { nueva = await daily('POST', 'rooms', {
     name: nombre, privacy: 'private',
     properties: { nbf: ahora - 300, exp: ahora + 90 * 60, eject_at_room_exp: true, lang: 'es', max_participants: 4,
       enable_screenshare: false, enable_chat: false, enable_prejoin_ui: false, enable_people_ui: false },
-  });
+  }); } catch (e) { nueva = await daily('GET', 'rooms/' + nombre); if (!nueva) throw e; } // doctor and patient opened it at the same moment
   return nueva!.url;
 };
 // Are doctor and patient both inside the room right now? null = Daily did not answer.
