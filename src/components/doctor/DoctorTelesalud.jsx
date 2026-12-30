@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarClock, KeyRound, Radio, Video, Wallet } from 'lucide-react';
+import { CalendarClock, KeyRound, PlayCircle, Radio, Video, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import Tutorial from '@/components/telesalud/Tutorial';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTele } from '@/components/telesalud/TeleContext';
 import { Etiquetas, SEXO } from '@/components/doctor/FichaTele';
@@ -80,11 +82,14 @@ const CitaAgenda = ({ c }) => (
 
 const DoctorTelesalud = () => {
   const { estado, actualizar, tomar, tomando } = useTele();
-  const [cambiando, setCambiando] = useState(false);
+  const [cambiando, setCambiando] = useState(false); const [verTutorial, setVerTutorial] = useState(false); const [cerrado, setCerrado] = useState(false); const [terminado, setTerminado] = useState(false);
   if (!estado) return <p className="text-slate-500">Cargando…</p>;
   const m = estado.medico;
   if (!m) return <Tarjeta><h2 className="text-xl font-bold">Telesalud</h2><p className="mt-2 text-slate-600">Tu cuenta todavía no está activada para consultas por video. Pide a la administración que te agregue.</p></Tarjeta>;
 
+  // the card stays until they watch or close it; after watching it does not vanish under them
+  const tarjeta = estado.tutorial?.activo && !cerrado && (!estado.tutorial.visto || terminado);
+  const visto = () => tele('dr_tutorial_visto').then(actualizar).catch(() => {});
   const linea = async (v) => {
     setCambiando(true);
     try {
@@ -95,7 +100,9 @@ const DoctorTelesalud = () => {
 
   return (
     <div className="space-y-5">
-      <h2 className="text-2xl font-bold text-slate-900">Telesalud</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-2xl font-bold text-slate-900">Telesalud</h2>{estado.tutorial?.activo && <button type="button" className="inline-flex min-h-[44px] items-center gap-1.5 font-medium text-[#1E2A8A] underline" onClick={() => setVerTutorial(true)}><PlayCircle className="h-4 w-4" />Ver tutorial</button>}</div>
+      {tarjeta && <Tarjeta className="border-[#1E2A8A]"><div className="mb-3 flex items-start justify-between gap-3"><div><h3 className="text-lg font-bold text-slate-900">Cómo atender por video</h3><p className="text-sm text-slate-600">Un minuto para conocer la plataforma.</p></div><Button variant="outline" className="h-11 shrink-0" onClick={() => { setCerrado(true); visto(); }}>Cerrar</Button></div><div className="mx-auto max-w-2xl"><Tutorial alTerminar={() => { setTerminado(true); visto(); }} /></div></Tarjeta>}
+      {verTutorial && <Dialog open onOpenChange={setVerTutorial}><DialogContent aria-describedby={undefined} className="max-w-[calc(100vw-1.5rem)] rounded-xl p-4 sm:max-w-3xl sm:p-6"><DialogHeader><DialogTitle className="text-left">Cómo atender por video</DialogTitle></DialogHeader><Tutorial alTerminar={visto} /></DialogContent></Dialog>}
       {m.estado !== 'aprobado' && (
         <Tarjeta className="border-amber-300 bg-amber-50"><h3 className="font-semibold text-amber-900">{m.estado === 'pendiente' ? 'Tu cuenta está en revisión' : 'Tu cuenta no está activa'}</h3>
           <p className="text-sm text-amber-900 mt-1">{m.estado === 'pendiente' ? 'La farmacia revisará tu cédula y te avisará por correo cuando puedas atender. Mientras tanto, configura tu e.firma.' : 'Comunícate con la farmacia.'}</p></Tarjeta>

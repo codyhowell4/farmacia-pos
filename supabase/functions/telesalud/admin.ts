@@ -148,7 +148,8 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
       if (b.comision_pct !== undefined) c.comision_pct = b.comision_pct === null || b.comision_pct === '' ? null : num(b.comision_pct, 0, 100, 'Revisa la comisión');
       if (b.estado) { exige(['aprobado', 'rechazado', 'suspendido'].includes(b.estado), 'Estado inválido'); c.estado = b.estado; if (b.estado === 'aprobado') { c.aprobado_por = u.id; c.aprobado_at = ya; } else c.en_linea = false; }
       if (Object.keys(c).length) ok(await db.from('tele_doctors').update(c).eq('profile_id', id).select('profile_id').single());
-      if (b.estado === 'aprobado' && d!.estado !== 'aprobado') { const { data: p } = await db.from('profiles').select('email').eq('id', id).single(); await correo(p!.email, 'Tu cuenta está aprobada', { titulo: '¡Ya puedes atender!', parrafos: ['Entra a tu panel, activa "En línea" y mantén la página abierta para escuchar cuando llegue un paciente.'], boton: ['Abrir mi panel', `${P}/doctor/telesalud`], pie: 'Aviso para médicos de Farmacia Apolo.' }); }
+      if (b.estado === 'aprobado' && d!.estado !== 'aprobado') { const { data: p } = await db.from('profiles').select('email').eq('id', id).single(); await correo(p!.email, 'Tu cuenta está aprobada', { titulo: '¡Ya puedes atender!', parrafos: ['Entra a tu panel, activa "En línea" y mantén la página abierta para escuchar cuando llegue un paciente.'],
+        ...((await ajustes()).tutorial_activo ? { html: `<p style="margin:0 0 14px"><a href="${P}/tutorial-medicos" style="color:#1E2A8A;font-weight:bold">Ver tutorial: cómo atender por video (1 minuto)</a></p>` } : {}), boton: ['Abrir mi panel', `${P}/doctor/telesalud`], pie: 'Aviso para médicos de Farmacia Apolo.' }); }
       return { ok: true }; }
     case 'ad_asignar': {
       const cli = uuid(b.paciente), doc = uuid(b.medico); const { data: t } = await db.from('profiles').select('id').eq('id', doc).eq('role', 'doctor').is('deactivated_at', null).maybeSingle(); exige(t, 'Elige un médico activo');
@@ -197,7 +198,7 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
     case 'ad_ajustes': return { ajustes: await ajustes(), servicios: secretos(), zonas: ZONAS };
     case 'ad_ajustes_guardar': {
       const c: J = { updated_at: ya }; const s = await ajustes();
-      for (const k of ['activo', 'menores_habilitado', 'transcripcion_habilitada', 'whatsapp_habilitado', 'antibioticos_en_linea', 'renovacion_habilitada', 'comisiones_habilitadas', 'modo_sin_medico', 'seguimiento_activo']) if (typeof b[k] === 'boolean') c[k] = b[k];
+      for (const k of ['activo', 'menores_habilitado', 'transcripcion_habilitada', 'whatsapp_habilitado', 'antibioticos_en_linea', 'renovacion_habilitada', 'comisiones_habilitadas', 'modo_sin_medico', 'seguimiento_activo', 'tutorial_activo']) if (typeof b[k] === 'boolean') c[k] = b[k];
       if (b.pago_consulta !== undefined) c.pago_consulta = num(b.pago_consulta, 0, 5000, 'Revisa el pago por consulta'); if (b.comision_pct !== undefined) c.comision_pct = num(b.comision_pct, 0, 100, 'Revisa la comisión');
       if (b.envio !== undefined) c.envio = num(b.envio, 0, 1000, 'Revisa el envío'); if (b.envio_gratis_desde !== undefined) c.envio_gratis_desde = num(b.envio_gratis_desde, 0, 100000, 'Revisa el envío gratis');
       for (const [k, min, max] of [['sin_medico_desde', 0, 23], ['sin_medico_hasta', 1, 24], ['sin_medico_dias', 1, 14]] as [string, number, number][]) if (b[k] !== undefined) { c[k] = num(b[k], min, max, 'Revisa el horario de citas sin médico'); exige(Number.isInteger(c[k]), 'Usa horas completas'); }

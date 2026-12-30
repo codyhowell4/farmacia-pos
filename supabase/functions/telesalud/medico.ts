@@ -155,7 +155,7 @@ const estado = async (u: Usuario, b: J) => {
     ap ? filaViva(u.org_id, u.id) : [],
   ]);
   return {
-    ahora: new Date().toISOString(), fila,
+    ahora: new Date().toISOString(), fila, tutorial: { activo: s.tutorial_activo === true, visto: !!d.tutorial_visto_at },
     medico: { estado: d.estado, en_linea: d.en_linea, solo_tele: d.solo_tele, telefono: d.telefono, alerta_whatsapp: d.alerta_whatsapp, whatsapp_listo: whatsappListo(s),
       pago_consulta: Number(d.pago_consulta ?? s.pago_consulta), comision_pct: s.comisiones_habilitadas ? Number(d.comision_pct ?? s.comision_pct) : 0, efirma: !!fir.data?.cert_serial,
       banco: banco.data ? { banco: banco.data.banco, titular: banco.data.titular, clabe: '•••• ' + banco.data.clabe.slice(-4) } : null },
@@ -269,6 +269,7 @@ export const medico = async (accion: string, req: Request, b: J): Promise<J | nu
   const u = await conRol(req, ['doctor']);
   if (accion === 'dr_estado') return await estado(u, b);
   const d = await mio(u); exige(d, 'Tu cuenta no está activada en telesalud.', 403);
+  if (accion === 'dr_tutorial_visto') { ok(await db.from('tele_doctors').update({ tutorial_visto_at: new Date().toISOString() }).eq('profile_id', u.id).select('profile_id').single()); return { ok: true }; }
   if (accion === 'dr_perfil') {
     const c: J = {}; if (b.telefono !== undefined) c.telefono = telValido(b.telefono); if (typeof b.alerta_whatsapp === 'boolean') c.alerta_whatsapp = b.alerta_whatsapp;
     if (Object.keys(c).length) ok(await db.from('tele_doctors').update(c).eq('profile_id', u.id).select('profile_id').single());

@@ -16,6 +16,7 @@ import PoSDashboard from '@/pages/PoSDashboard';
 import InventoryDashboard from '@/pages/InventoryDashboard';
 import DoctorDashboard from '@/pages/DoctorDashboard';
 import RegistroMedicoPage from '@/pages/RegistroMedicoPage';
+import { TutorialPage } from '@/components/telesalud/Tutorial';
 import EmpaquePage from '@/pages/EmpaquePage';
 import { AuthProvider } from '@/contexts/AuthContext';
 import { ShiftProvider } from '@/contexts/ShiftContext';
@@ -64,6 +65,7 @@ function App() {
             <Route path="/membresia-negocios" element={<MembresiaNegociosPage />} />
             <Route path="/membresia-negocios/activar" element={<MembresiaNegociosSetupPage />} />
             <Route path="/registro-medico" element={<RegistroMedicoPage />} />
+            <Route path="/tutorial-medicos" element={<TutorialPage />} />
             <Route
               path="/empaque"
               element={

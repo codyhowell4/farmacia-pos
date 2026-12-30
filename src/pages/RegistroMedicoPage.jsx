@@ -6,6 +6,7 @@ import ApoloBrand from '@/components/ApoloBrand';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import DoctorAvailabilityEditor from '@/components/DoctorAvailabilityEditor';
+import Tutorial from '@/components/telesalud/Tutorial';
 import { supabase } from '@/lib/supabase';
 import { tele } from '@/lib/telesalud';
 import { validateEfirma, guardarEfirma, readFileAsBase64, setEfirmaSessionPassword } from '@/lib/efirma';
@@ -24,6 +25,8 @@ const RegistroMedicoPage = () => {
   const [f, setF] = useState({ nombre: '', email: '', password: '', cedula: '', especialidad: '', escuela: '', telefono: '', clabe: '', banco: '', titular: '', alerta_whatsapp: true, acepta: false });
   const [horario, setHorario] = useState({ mon: [['09:00', '14:00']], tue: [['09:00', '14:00']], wed: [['09:00', '14:00']], thu: [['09:00', '14:00']], fri: [['09:00', '14:00']] });
   const [fi, setFi] = useState({ cer: null, key: null, clave: '' });
+  const [tutorial, setTutorial] = useState(false);
+  useEffect(() => { if (estado === 'listo') tele('dr_estado').then((r) => setTutorial(!!r.tutorial?.activo)).catch(() => {}); }, [estado]);
   const pon = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
 
   useEffect(() => {
@@ -93,7 +96,7 @@ const RegistroMedicoPage = () => {
             <Button type="button" variant="ghost" className="w-full h-12" onClick={() => { setError(''); setEstado('listo'); }}>Lo haré después</Button>
           </form>
         )}
-        {estado === 'listo' && <Bloque titulo="Tu registro está listo"><p>La farmacia revisará tu cédula y te avisará por correo cuando puedas recibir pacientes.</p><Button className="h-12" onClick={() => { navigate('/doctor/telesalud'); window.location.reload(); }}>Ir a mi panel</Button></Bloque>}
+        {estado === 'listo' && <Bloque titulo="Tu registro está listo"><p>La farmacia revisará tu cédula y te avisará por correo cuando puedas recibir pacientes.</p>{tutorial && <div className="space-y-2"><p className="font-semibold text-[#141B3A]">Mientras tanto, mira cómo atender por video (1 minuto)</p><Tutorial alTerminar={() => tele('dr_tutorial_visto').catch(() => {})} /></div>}<Button className="h-12" onClick={() => { navigate('/doctor/telesalud'); window.location.reload(); }}>Ir a mi panel</Button></Bloque>}
         {estado === 'invalida' && <p className="text-sm">¿Ya tienes cuenta? <Link className="underline text-[#1E2A8A]" to="/login">Inicia sesión</Link>.</p>}
       </main>
     </div>

@@ -10,7 +10,8 @@ videollamada → nota y receta firmada → paquete o carrito → pago → envío
 | Pantallas del paciente (web y app) | `site/assets/telesalud.js` (`ApoloTele.montar`), sección `telesalud` de `public/customer-app` |
 | Médico | `src/components/doctor/DoctorTelesalud.jsx`, `TeleLlamada.jsx`, `src/components/telesalud/TeleContext.jsx` |
 | Alta de médicos | `/registro-medico#i=<invitación>` (`src/pages/RegistroMedicoPage.jsx`) |
-| Admin | `/admin/telesalud?ver=consultas|medicos|paquetes|videos|mensajes|pagos|suscripciones|ajustes` |
+| Leads | `/doctor/leads` (`DoctorLeads.jsx`), Admin > Telesalud > Leads (`LeadsAdmin.jsx`), servidor `telesalud/leads.ts` |
+| Admin | `/admin/telesalud?ver=consultas|leads|medicos|paquetes|videos|mensajes|pagos|suscripciones|ajustes` |
 | Empaque y envío | `/admin/orders` y `/empaque` (`PedidosTelesalud.jsx`) |
 | Servidor | edge function `telesalud` (único acceso a las tablas `tele_*`) |
 | Tareas | pg_cron `tele-despacho` (10 s), `tele-mantenimiento` (10 min; recordatorio 60 min antes), `tele-recordatorio-5` (cada minuto; correo a paciente y médico 5 min antes, una vez por horario), `tele-limpia-bitacora` (diaria) |
@@ -49,6 +50,13 @@ videollamada → nota y receta firmada → paquete o carrito → pago → envío
 - **Zona de entrega** (`zonas.ts` y la restricción `tele_orders_cp_check`, las dos iguales): 01000–16999 CDMX, 52760–52799 Huixquilucan, 52900–52999 Atizapán, 53000–53999 Naucalpan, 54000–54199 Tlalnepantla. Se revisa antes de cobrar y al guardar la dirección.
 - **Pedido pagado**: `avisarPedido` manda un correo a `pedidos_emails` (vacío: administradores activos), otro al médico y otro a `surtido_emails` (vacío: correo de atención; no si es solo servicio), y otro a quien empaca cuando llega o cambia la dirección. En el panel, `AvisoPedidos.jsx` muestra las filas sin leer de `notifications`; se marcan al abrir Pedidos. Los correos se editan en Ajustes, nunca en el repositorio.
 - **«Ahora no»** (`seguimiento.ts`, textos en `TEXTOS`; sale **apagado**, `tele_settings.seguimiento_activo=false`, hasta que Cody apruebe los textos): correos a los días 1, 3 y 7 de `rechazado_at`, de 9 a 20 h, sin nombre del paquete, motivo ni precio. Se detienen si compra, si la oferta vence o la reemplaza otra, o con la baja (`#baja=`, o un clic desde el correo: `tele_correo_bajas` y `customers.marketing_opt_out`). Nunca a menores. Interruptor `seguimiento_activo`.
+- **Leads** (migración `20261230030000`): personas por llamar que no tienen cita próxima ni atendida. Salen solas las que dejaron sus datos en `/consulta`, más las listas que sube un administrador. Una persona = un teléfono.
+  - Responsable: «Tomar» es atómico (bloqueo de fila) y dura 72 h fijas; llamadas y notas no lo extienden. Vencido, liberado o con la cita cancelada o sin asistencia, regresa a Disponibles con notas e historial (`tele_lead_historial`). El plazo se calcula al leer; no hay tarea programada.
+  - Lo que tomó otro médico no va en la respuesta de `dr_leads`: ni nombre ni teléfono. Las tablas no se leen desde el navegador.
+  - «No le interesa» no regresa nunca; solo un administrador puede deshacerlo.
+  - «Agendar cita» (`tele_agendar_lead`): confirmada con ese médico, puede ser fuera de su horario, nunca encima de otra cita. Datos y consentimientos los completa el paciente.
+  - Listas (`importado_at`): no envían nada, omiten teléfonos repetidos y al Reto Apolo, y quedan fuera de `tele_embudo` y `tele_embudo_completo`, igual que las citas que salen de ellas. Sube solo a quien pidió contacto (LFPDPPP).
+- **Tutorial para médicos** (`Tutorial.jsx`, migración `20261230040000`): video en `public/ayuda/tutorial-medicos.mp4`. Para cambiarlo, reemplaza el archivo con el mismo nombre (y la portada `.jpg`). Sale **apagado** (`tele_settings.tutorial_activo=false`, interruptor en Ajustes) hasta poner el video con el flujo nuevo. Se sirve desde el mismo dominio y esas pantallas no tienen CSP, así que no hay que agregar nada.
 - Devolución total antes del envío; después no hay en medicamentos.
 - Los nombres de inventario traen espacios de más: compararlos normalizados (`plano`).
 - Enlaces: `n.` (navegador que llenó el formulario, ve solo esa visita) y `c.` (solo por correo, ve el historial y puede ligar una cuenta).
