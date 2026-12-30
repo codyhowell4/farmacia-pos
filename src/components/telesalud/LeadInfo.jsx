@@ -8,7 +8,7 @@ export const filtrar = (l, q) => { const s = q.trim().toLowerCase(), n = s.repla
 // Counted from the server's clock, in case the phone's is wrong.
 export const quedan = (vence, ahora) => {
   const m = Math.max(0, Math.floor((Date.parse(vence) - Date.parse(ahora)) / 60000)), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
-  const u = (n, s) => `${n} ${s}${n === 1 ? '' : 's'}`; const partes = d ? [u(d, 'día'), h && u(h, 'hora')] : h ? [u(h, 'hora')] : [u(m % 60, 'minuto')];
+  const u = (n, s) => `${n} ${s}${n === 1 ? '' : 's'}`; const partes = d ? [u(d, 'día'), h && `${h} h`] : h ? [u(h, 'hora')] : [u(m % 60, 'minuto')];
   const primero = d || h || m % 60; return { texto: `Te ${primero === 1 ? 'queda' : 'quedan'} ${partes.filter(Boolean).join(' y ')}`, poco: m < 720 };
 };
 const quien = (n) => n || 'alguien del equipo';

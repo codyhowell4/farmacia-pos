@@ -28,7 +28,7 @@ const Agendar = ({ x, motivos, volver, listo }) => {
   return <>
     <DialogHeader><DialogTitle className="pr-6 text-left">Agendar cita con {x.nombre}</DialogTitle><p className="text-left text-sm text-slate-600">Queda confirmada contigo. Puede ser fuera de tu horario, si no tienes otra cita a esa hora.</p></DialogHeader>
     <form onSubmit={enviar} className="space-y-4">
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-[1.2fr_1fr] gap-3">
         <label className="block text-sm font-medium text-slate-800">Fecha<Input name="fecha" type="date" required className="mt-1 h-11 px-2 text-base" min={enCdmx(new Date()).fecha} value={f.fecha} onChange={pon('fecha')} /></label>
         <label className="block text-sm font-medium text-slate-800">Hora<Input name="hora" type="time" required className="mt-1 h-11 text-base" value={f.hora} onChange={pon('hora')} /></label>
       </div>

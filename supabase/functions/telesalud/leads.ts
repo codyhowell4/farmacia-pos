@@ -78,7 +78,7 @@ const revisar = async (u: Usuario, filas: unknown) => {
   return r.map((x) => x.resultado === 'nueva' && ya.has(x.telefono) ? { ...x, resultado: 'repetida', detalle: 'Ya lo tenemos registrado' } : x) as J[];
 };
 
-const medicos = async (u: Usuario) => (ok(await db.from('tele_doctors').select('profile_id,profiles!inner(full_name,org_id,role,deactivated_at)').eq('estado', 'aprobado').eq('profiles.org_id', u.org_id).eq('profiles.role', 'doctor').is('profiles.deactivated_at', null)) as J[]).map((d) => ({ id: d.profile_id, nombre: d.profiles.full_name }));
+const medicos = async (u: Usuario) => (ok(await db.from('tele_doctors').select('profile_id,profiles!tele_doctors_profile_id_fkey!inner(full_name,org_id,role,deactivated_at)').eq('estado', 'aprobado').eq('profiles.org_id', u.org_id).eq('profiles.role', 'doctor').is('profiles.deactivated_at', null)) as J[]).map((d) => ({ id: d.profile_id, nombre: d.profiles.full_name }));
 export const leadsAdmin = async (accion: string, u: Usuario, b: J): Promise<J | null> => {
   switch (accion) {
     case 'ad_leads': return { ahora: new Date().toISOString(), leads: await lista(u, null), medicos: await medicos(u) };
