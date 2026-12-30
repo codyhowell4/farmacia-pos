@@ -4,7 +4,7 @@ import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   BarChart3, Calendar, Users, UserCircle,
-  LogOut, Menu, X, Package, Video,
+  LogOut, Menu, X, Package, PhoneCall, Video,
 } from 'lucide-react';
 import ApoloBrand from '@/components/ApoloBrand';
 import { Button } from '@/components/ui/button';
@@ -18,6 +18,7 @@ import DoctorInventory from '@/components/doctor/DoctorInventory';
 import DoctorReports from '@/components/doctor/DoctorReports';
 import PatientWorkspace from '@/components/doctor/PatientWorkspace';
 import DoctorTelesalud from '@/components/doctor/DoctorTelesalud';
+import DoctorLeads from '@/components/doctor/DoctorLeads';
 import TeleLlamada from '@/components/doctor/TeleLlamada';
 import { TeleProvider, useTele } from '@/components/telesalud/TeleContext';
 
@@ -40,6 +41,7 @@ const DoctorPortal = () => {
   const getCurrentTab = () => {
     const path = location.pathname;
     if (path.includes('/telesalud')) return 'telesalud';
+    if (path.includes('/leads')) return 'leads';
     if (path.includes('/appointments')) return 'appointments';
     if (path.includes('/inventory')) return 'inventory';
     if (path.includes('/expiring')) return 'inventory'; // legacy route, redirects
@@ -60,6 +62,7 @@ const DoctorPortal = () => {
   const allNavItems = [
     { id: 'overview', label: 'Resumen', icon: BarChart3, path: '/doctor', roles: ['doctor', 'admin'] },
     ...(enTelesalud ? [{ id: 'telesalud', label: 'Telesalud', icon: Video, path: '/doctor/telesalud', roles: ['doctor'] }] : []),
+    ...(enTelesalud && teleEstado.medico.estado === 'aprobado' ? [{ id: 'leads', label: 'Leads', icon: PhoneCall, path: '/doctor/leads', roles: ['doctor'] }] : []),
     { id: 'appointments', label: 'Citas', icon: Calendar, path: '/doctor/appointments', roles: ['doctor', 'admin', 'secretary', 'nurse'] },
     { id: 'customers', label: 'Pacientes', icon: Users, path: '/doctor/customers', roles: ['doctor', 'admin', 'nurse'] },
     { id: 'inventory', label: 'Inventario', icon: Package, path: '/doctor/inventory', roles: ['doctor', 'admin', 'nurse'] },
@@ -67,7 +70,7 @@ const DoctorPortal = () => {
     { id: 'profile', label: 'Mi perfil', icon: UserCircle, path: '/doctor/profile', roles: ['doctor', 'admin', 'secretary', 'nurse'] },
   ];
   const navItems = allNavItems.filter((item) => item.roles.includes(role)
-    && (!soloTele || ['telesalud', 'customers', 'profile'].includes(item.id)));
+    && (!soloTele || ['telesalud', 'leads', 'customers', 'profile'].includes(item.id)));
 
   const SideNav = () => (
     <nav className="space-y-2">
@@ -170,6 +173,7 @@ const DoctorPortal = () => {
                 <Route path="/" element={soloTele ? <Navigate to="/doctor/telesalud" replace /> : canSeeAll ? <DoctorOverview /> : <Navigate to="/doctor/appointments" replace />} />
                 <Route path="/telesalud" element={<DoctorTelesalud />} />
                 <Route path="/telesalud/:consultaId" element={<TeleLlamada />} />
+                <Route path="/leads" element={<DoctorLeads />} />
                 <Route path="/appointments" element={<DoctorAppointments />} />
                 <Route path="/customers" element={isSecretary ? <Navigate to="/doctor/appointments" replace /> : <DoctorCustomers />} />
                 <Route path="/customers/:customerId" element={isSecretary ? <Navigate to="/doctor/appointments" replace /> : <PatientWorkspace />} />

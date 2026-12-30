@@ -1,5 +1,6 @@
 // Admin panel and packers.
 import { ajustes, b64u, conRol, correo, correoValido, db, enlacePaciente, exige, Falla, fechaLarga, hacerToken, hoyMx, J, listaCorreos, lunesDe, ok, secretos, sha256, SITIO, sumaDias, txt, uuid } from './lib.ts';
+import { estadoLead, leadsAdmin } from './leads.ts';
 import { adminMensajes } from './mensajes.ts';
 import { avisarCita, cancelar, fijarHora, horarios, filaViva } from './paciente.ts';
 import { ZONAS, zonaDe } from './zonas.ts';
@@ -96,11 +97,12 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
   if (accion.startsWith('pe_')) return await empaque(accion, req, b);
   if (!accion.startsWith('ad_')) return null;
   const u = await conRol(req, ['admin']); const ya = new Date().toISOString();
+  if (accion.startsWith('ad_lead')) return await leadsAdmin(accion, u, b);
   switch (accion) {
     case 'ad_consultas': {
       const [cs, ls, ms, fa] = await Promise.all([
         db.from('tele_consults').select('id,estado,oferta,created_at,en_cola_desde,programada,aceptada_at,terminada_at,customer_id,doctor_id,telefono,email,por_confirmar,datos_pendientes,datos_despues,menor_at,correo_paciente,correo_admin,gestion,gestion_at,toco_ahora_at,es_prueba,adicionales,lead_id,seguimiento_de,customers(full_name),profiles!tele_consults_doctor_id_fkey(full_name)').order('created_at', { ascending: false }).limit(500),
-        db.from('tele_leads').select('*').order('created_at', { ascending: false }).limit(500), db.from('tele_messages').select('id', { count: 'exact', head: true }).eq('hilo', 'soporte').eq('de', 'paciente').is('leido_at', null),
+        db.from('tele_leads').select('*').is('importado_at', null).order('created_at', { ascending: false }).limit(500), db.from('tele_messages').select('id', { count: 'exact', head: true }).eq('hilo', 'soporte').eq('de', 'paciente').is('leido_at', null),
         db.from('tele_invoices').select('*, tele_orders(folio,total)').order('created_at', { ascending: false }).limit(100)]);
       const l = ok(cs) as J[]; // a booking made from this contact, or later by the same person
       const pidio = (x: J) => l.some((c) => c.lead_id === x.id || ((c.telefono === x.telefono || (x.email && c.email === x.email)) && c.created_at >= x.created_at));
@@ -115,8 +117,8 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
         db.rpc('tele_msj_embudo', { p_org: u.org_id, p_desde: `${desde}T00:00:00-06:00`, p_hasta: `${sumaDias(hasta, 1)}T00:00:00-06:00` })]);
       return { ...ok(d) as J, messenger: ok(m) }; }
     case 'ad_gestion': { // internal follow-up status, one tap; tapping the active one clears it
-      const g = b.gestion || null; exige(!g || ['llamado', 'no_contesto', 'confirmado', 'asistio', 'no_asistio'].includes(g), 'Estado no válido');
-      if (b.lead) { exige(!g || ['llamado', 'no_contesto'].includes(g), 'Estado no válido'); ok(await db.from('tele_leads').update({ gestion: g, gestion_at: g ? new Date().toISOString() : null, gestion_por: g ? u.id : null }).eq('id', uuid(b.lead)).eq('org_id', u.org_id).select('id').single()); return { ok: true }; }
+      const g = b.gestion || null; exige(b.lead || !g || ['llamado', 'no_contesto', 'confirmado', 'asistio', 'no_asistio'].includes(g), 'Estado no válido');
+      if (b.lead) return await estadoLead(u, b.lead, g, true);
       ok(await db.from('tele_consults').update({ gestion: g, gestion_at: g ? new Date().toISOString() : null, gestion_por: g ? u.id : null }).eq('id', uuid(b.consulta)).eq('org_id', u.org_id).select('id').single()); return { ok: true }; }
     case 'ad_prueba': { // test entries stay on file but leave the counts
       const es_prueba = b.es_prueba === true; let lead = b.lead ? uuid(b.lead) : null;

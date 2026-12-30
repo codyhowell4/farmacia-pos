@@ -1,6 +1,7 @@
 // Doctor side: invitation sign-up, online status, alerts, call, packages.
 import { ajustes, correo, correosAdmin, correoValido, conRol, db, edad, enLlamada, exige, Falla, hacerToken, hoyMx, ipDe, J, limite, lunesDe, ok, pase, sala, sha256, stripe, telValido, txt, uuid, Usuario, whatsappListo } from './lib.ts';
 import { articulosPaquete, conPlanes, correoVisita, envioPara, faltaEnReceta, finalizarPago, planesDe, problemaPaquete, recetasDe, rxValida, vigencia } from './pedidos.ts';
+import { leadsMedico } from './leads.ts';
 import { anularPendiente, avisarSeguimiento, esMenor, filaTomar, filaViva } from './paciente.ts';
 
 const DIAS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
@@ -275,6 +276,7 @@ export const medico = async (accion: string, req: Request, b: J): Promise<J | nu
     return { ok: true };
   }
   exige(d.estado === 'aprobado', 'Tu cuenta todavía no está aprobada para ver pacientes.', 403);
+  if (accion.startsWith('dr_lead')) return await leadsMedico(accion, u, b);
   switch (accion) {
     case 'dr_linea': ok(await db.from('tele_doctors').update({ en_linea: b.en_linea === true, last_seen: new Date().toISOString() }).eq('profile_id', u.id).select('profile_id').single()); return { en_linea: b.en_linea === true };
     case 'dr_fila': return await filaTomar(u, uuid(b.fila));

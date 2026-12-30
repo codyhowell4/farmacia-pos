@@ -8,7 +8,8 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import EmbudoPagina from './EmbudoPagina';
-import GestionCita, { GESTION } from './GestionCita';
+import GestionCita from './GestionCita';
+import LeadsAdmin from './LeadsAdmin';
 import Hilos from '@/components/telesalud/Hilos';
 import { supabase } from '@/lib/supabase';
 import { tele, pesos, fechaHora } from '@/lib/telesalud';
@@ -56,17 +57,6 @@ const FilaAhora = () => {
     : <ul className="divide-y divide-slate-100 text-sm">{f.map((x) => { const s = Math.max(0, Math.round((Date.parse(d.ahora) - Date.parse(x.desde)) / 1000)); return <li key={x.id} className="py-3 flex flex-wrap items-center gap-x-6 gap-y-1"><span className="min-w-[160px] flex-1"><b className="text-slate-900">{x.nombre || 'Sin nombre'}</b>{x.es_prueba && <span className="ml-2 rounded-full bg-slate-200 px-2 py-0.5 text-xs text-slate-700">Prueba</span>}<span className="block text-slate-600">{x.motivo || 'Motivo sin indicar'}{x.anuncio ? ` · Anuncio: ${x.anuncio}` : ''}</span></span><span className="text-slate-600">Tocó «Ver doctor ahora»<span className="block text-xs text-slate-500">{fechaHora(x.desde)}</span></span><b className="tabular-nums text-[#1E2A8A]">{x.tomada ? `Con ${x.medico || 'un doctor'}` : `Espera ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`}</b></li>; })}</ul>}</Caja>;
 };
 
-// Left name and phone on /consulta and never picked a time: the pharmacy calls them. One row per phone, tests out.
-// Those who asked for a consultation now carry a mark and go first, in order of arrival.
-const PorLlamar = ({ contactos, cargar }) => {
-  const pidio = new Map(); contactos.forEach((x) => { if (x.quiere_ahora_at && !x.es_prueba && !x.inicio_consulta) pidio.set(x.telefono, x.quiere_ahora_at); });
-  const vistos = new Set(); const f = contactos.filter((x) => !x.es_prueba && !x.inicio_consulta && !vistos.has(x.telefono) && vistos.add(x.telefono));
-  const lista = [...f.filter((x) => pidio.has(x.telefono)).sort((a, b) => (pidio.get(a.telefono) < pidio.get(b.telefono) ? -1 : 1)), ...f.filter((x) => !pidio.has(x.telefono))]; const faltan = f.filter((x) => !x.gestion).length; const ya = f.filter((x) => pidio.has(x.telefono)).length;
-  return <Caja titulo={`Por llamar: dejaron sus datos y no han elegido horario${f.length ? ` (${f.length})` : ''}`}>{lista.length === 0 ? <Vacio>Nadie pendiente por ahora.</Vacio> : <>
-    <p className="text-sm text-slate-600 mb-1">{ya > 0 && `${ya} ${ya === 1 ? 'quiere' : 'quieren'} consulta ahora. `}{faltan ? `${faltan} sin marcar.` : 'Todos están marcados.'} Toca el celular para llamar.</p>
-    <ul className="divide-y divide-slate-100 text-sm">{lista.map((x) => { const ahora = pidio.get(x.telefono); return <li key={x.id} className="py-3 flex flex-wrap items-center gap-x-6 gap-y-1"><span className="min-w-[160px] flex-1"><b className="text-slate-900">{x.nombre}</b>{ahora && <span className="ml-2 inline-block rounded-full bg-[#1E2A8A] px-2 py-0.5 text-xs font-medium text-white">Quiere consulta ahora</span>}<a className="block text-base font-medium text-[#1E2A8A] hover:underline tabular-nums" href={`tel:+52${x.telefono}`}>{x.telefono}</a></span><span className="min-w-[150px] text-slate-600">{x.origen?.utm_campaign ? `Anuncio: ${x.origen.utm_campaign}` : 'Sin anuncio'}<span className="block text-xs text-slate-500">{fechaHora(ahora || x.created_at)}</span></span><GestionCita c={x} cargar={cargar} id={{ lead: x.id }} opciones={GESTION.slice(0, 2)} /></li>; })}</ul></>}</Caja>;
-};
-
 const ESTADO = { lista: 'Registrado', espera: 'En espera', sin_medico: 'Nadie aceptó', agendada: 'Agendada', aceptada: 'En consulta', completada: 'Terminada', cancelada: 'Cancelada' };
 const Consultas = () => {
   const [d, traer] = useDatos('ad_consultas'); const [m] = useDatos('ad_medicos'); const [version, setVersion] = useState(0);
@@ -76,7 +66,6 @@ const Consultas = () => {
   const activos = [...(m?.medicos || []).filter((x) => x.estado === 'aprobado'), ...(m?.otros || []).filter((x) => x.activo)];
   return <div className="space-y-4">
     <FilaAhora />
-    <PorLlamar contactos={d.contactos} cargar={cargar} />
     <Embudo version={version} />
     <Caja titulo="Consultas">{!d.consultas.length ? <Vacio>Todavía no hay consultas.</Vacio> : <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="text-left text-slate-500"><tr>{['Paciente', 'Motivo', 'Estado', 'Médico', 'Fecha', ''].map((h) => <th key={h} className="py-2 pr-4 font-medium">{h}</th>)}</tr></thead>
       <tbody className="divide-y divide-slate-100">{d.consultas.map((c) => <tr key={c.id}><td className="py-2 pr-4"><Link className="font-medium text-[#1E2A8A] hover:underline" to={`/admin/customers/${c.customer_id}`}>{c.paciente}</Link><span className="block text-xs text-slate-500">{c.telefono}</span></td><td className="pr-4">{c.oferta}</td><td className="pr-4 whitespace-nowrap">{c.estado === 'agendada' && c.por_confirmar ? <b className="text-amber-700">Por confirmar</b> : ESTADO[c.estado] || c.estado}{c.datos_pendientes && c.estado !== 'cancelada' && <span className="block text-xs text-slate-600">{c.datos_despues ? 'Faltan sus datos: se le piden al terminar' : 'Falta que marque su casilla para entrar'}<button type="button" className="ml-1 text-[#1E2A8A] underline" onClick={async () => { const r = await hacer('ad_enlace', { consulta: c.id }); if (r) { try { await navigator.clipboard.writeText(r.url); toast.success('Enlace copiado. Envíaselo solo al paciente.'); } catch { window.prompt('Copia el enlace y envíaselo solo al paciente', r.url); } } }}>Copiar su enlace</button></span>}{c.menor_at && <b className="block text-xs text-red-700">Es menor de edad: hablar con su tutor</b>}{['correo_paciente', 'correo_admin'].filter((k) => c[k] === 'fallo').map((k) => <span key={k} className="block text-xs font-medium text-red-700">{k === 'correo_admin' ? 'No salió el correo a administradores' : 'No salió el correo al paciente'}</span>)}{c.seguimiento_de && <span className="block text-xs text-slate-500">Seguimiento</span>}{c.estado !== 'cancelada' && <GestionCita c={c} cargar={cargar} />}</td>
@@ -203,7 +192,7 @@ const Ajustes = () => {
     <Caja titulo="Revisión del responsable sanitario"><p className="text-sm text-slate-600 mb-2">Marca cada punto cuando el responsable sanitario lo haya revisado. Es solo para tu registro: no bloquea los interruptores.</p><div className="divide-y divide-slate-100">{REVISION.map(([k, t]) => { const r = s.revision_sanitaria?.[k]; return <label key={k} className="flex items-start gap-3 py-3 text-sm"><input type="checkbox" className="w-5 h-5" checked={!!r?.listo} onChange={(e) => hacer('ad_ajustes_guardar', { revision: { clave: k, listo: e.target.checked } }, 'Guardado', cargar)} /><span>{t}{r?.listo && <span className="block text-slate-500">Revisado por {r.por}, {fechaHora(r.fecha)}</span>}</span></label>; })}</div></Caja></div>;
 };
 
-const TABS = [['consultas', 'Consultas', Consultas], ['pagina', 'Embudo', EmbudoPagina], ['medicos', 'Médicos', Medicos], ['paquetes', 'Paquetes', Paquetes], ['videos', 'Videos', Videos], ['mensajes', 'Mensajes', () => <Hilos accion="ad_mensajes" yo="admin" />], ['pagos', 'Pagos a médicos', Pagos], ['suscripciones', 'Renovaciones', Suscripciones], ['ajustes', 'Ajustes', Ajustes]];
+const TABS = [['consultas', 'Consultas', Consultas], ['leads', 'Leads', LeadsAdmin], ['pagina', 'Embudo', EmbudoPagina], ['medicos', 'Médicos', Medicos], ['paquetes', 'Paquetes', Paquetes], ['videos', 'Videos', Videos], ['mensajes', 'Mensajes', () => <Hilos accion="ad_mensajes" yo="admin" />], ['pagos', 'Pagos a médicos', Pagos], ['suscripciones', 'Renovaciones', Suscripciones], ['ajustes', 'Ajustes', Ajustes]];
 const AdminTelesalud = () => {
   const [p, setP] = useSearchParams(); const tab = TABS.some(([k]) => k === p.get('ver')) ? p.get('ver') : 'consultas';
   return <div className="space-y-4"><div className="flex flex-wrap items-center gap-3"><h1 className="text-2xl font-bold text-slate-900 flex-1">Telesalud</h1><Button variant="outline" onClick={() => copiar('https://apolofarmacia.com.mx/consulta')}><Copy className="w-4 h-4 mr-2" />Copiar enlace para pacientes</Button><Button asChild variant="outline"><Link to="/admin/orders">Ver envíos</Link></Button></div>

@@ -462,7 +462,7 @@ export const avisarSeguimiento = async (padre: string, tipo: 'seguimiento' | 'mo
   if (data) await avisarCita(data.id, tipo);
 };
 // Internal email so someone can call the patient. Reason included at the owner's request (2026-12-28).
-const avisarAdmins = async (n: J) => {
+export const avisarAdmins = async (n: J) => {
   if (n.es_prueba && /\.invalid$/i.test(n.email || '')) return; // automated check on the live site: nobody is emailed
   const [s, { data: cli }, { data: ofs }] = await Promise.all([ajustes(), db.from('customers').select('full_name').eq('id', n.customer_id).single(), db.from('tele_offers').select('slug,nombre')]);
   const nom = (x: string) => (ofs || []).find((o) => o.slug === x)?.nombre || x;
