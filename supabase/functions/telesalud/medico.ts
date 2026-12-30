@@ -84,7 +84,7 @@ const datosBasicos = async (u: Usuario, b: J) => {
   const cli = ok(await db.from('customers').select('date_of_birth,sexo').eq('id', c!.customer_id).single()) as J;
   if (!c!.datos_pendientes) return { edad: edadDe(c!, cli), sexo: cli.sexo }; // the patient completed them meanwhile: theirs stay
   const n = Number(b.edad); exige(Number.isInteger(n) && n >= 0 && n <= 120, 'Revisa la edad'); exige(['M', 'H', 'O'].includes(b.sexo), 'Elige el sexo');
-  if (n < 18) { await esMenor(c!); throw new Falla('Es menor de 18 años y esta entrada es solo para adultos. No emitas receta. Pide que su madre, padre o tutor entre de nuevo a «Ver doctor ahora» y toque «El paciente tiene menos de 18 años».', 409, 'MENOR'); }
+  if (n < 18) { await esMenor(c!); throw new Falla('Es menor de 18 años y esta entrada es solo para adultos. No emitas receta. Pide que su madre, padre o tutor pida otra consulta y toque «El paciente tiene menos de 18 años».', 409, 'MENOR'); }
   ok(await db.from('tele_consults').update({ edad_referida: n, menor_at: null }).eq('id', c!.id).select('id')); ok(await db.from('customers').update({ sexo: b.sexo }).eq('id', c!.customer_id).is('date_of_birth', null).select('id'));
   return { edad: n, sexo: b.sexo };
 };

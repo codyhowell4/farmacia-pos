@@ -25,8 +25,8 @@ const FichaTele = ({ c, f }) => {
     <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold text-slate-900 text-base">{c.oferta}</h3><Etiquetas c={c} /></div>
       {c.adicionales?.length > 0 && <p><span className="font-medium">También le interesa:</span> {c.adicionales.join(', ')}</p>}
-      <p><span className="font-medium">En sus palabras:</span> {c.motivo || (c.rapida ? 'Entró por la fila sin escribir. Pregúntale el motivo.' : 'No escribió nada.')}</p>
-      {c.rapida && c.datos_pendientes && <p className="rounded-lg bg-slate-50 border border-slate-200 p-2 text-slate-700">Aceptó la consulta por video y el aviso de privacidad, y declaró tener 18 años o más. Su correo, fecha de nacimiento, ubicación y los demás consentimientos se le piden al terminar la llamada.</p>}
+      <p><span className="font-medium">En sus palabras:</span> {c.motivo || (c.rapida && c.datos_pendientes ? 'No se le pidió antes de la llamada. Pregúntale el motivo.' : 'No escribió nada.')}</p>
+      {c.rapida && c.datos_pendientes && <p className="rounded-lg bg-slate-50 border border-slate-200 p-2 text-slate-700">Aceptó la consulta por video y el aviso de privacidad, y declaró tener 18 años o más. Su fecha de nacimiento, ubicación y los demás consentimientos se le piden al terminar la llamada.</p>}
       {c.tutor && <p className="text-amber-800 font-medium">Menor de edad. Tutor presente: {c.tutor}</p>}
       {al && al !== 'Niega alergias' && <p className="rounded-lg bg-red-50 border border-red-200 text-red-800 p-2"><b>Alergias:</b> {al}</p>}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3">

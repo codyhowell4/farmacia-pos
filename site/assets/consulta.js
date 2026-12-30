@@ -171,9 +171,8 @@
     if (!D.inicio && !D.config) { try { D.inicio = await (listo || pedir()); } catch (e) { listo = null; if (f !== F) return; return void pantalla('<div class="ts-tarjeta"><h2>Un doctor te va a atender</h2><p>No pudimos cargar la página que sigue. Revisa tu internet.</p><button type="button" class="ts-btn" data-reintentar data-ev="reintentar">Intentar de nuevo</button></div>', 'pasar'); } }
     if (f !== F) return; if (D.oferta && !cual(D.oferta)) D.oferta = '';
     pantalla('<form class="ts-tarjeta" data-paso="pasar" novalidate><h2>Un doctor te va a atender</h2>' + DOCTOR(m) + '<p>Dinos cómo te llamas y entra a tu videollamada.</p>' + CONTACTO() +
-      '<div class="ts-doc"><label class="ts-check"><input type="checkbox" name="acepta" required><span>Tengo 18 años o más, acepto la consulta por video y acepto el <a href="/aviso-de-privacidad" target="_blank">Aviso de privacidad</a> y el uso de mis datos de salud para atenderme.</span></label><details data-teleconsulta><summary class="ts-liga">Leer el consentimiento de consulta por video</summary><pre>Cargando…</pre></details></div>' +
-      error + '<button class="ts-btn" data-ev="enviar_pasar">Entrar con el doctor</button><button type="button" class="ts-texto" data-menor data-ev="pasar_menor">El paciente tiene menos de 18 años</button>' + EMERGENCIA + '</form>', 'pasar');
-    pedirConfig().then(function (g) { var x = caja.querySelector('[data-teleconsulta] pre'), t = g.consentimientos.find(function (y) { return y.type === 'teleconsulta'; }); if (x && t) x.textContent = t.content; }).catch(function () {});
+      CASILLA() + error + '<button class="ts-btn" data-ev="enviar_pasar">Entrar con el doctor</button><button type="button" class="ts-texto" data-menor data-ev="pasar_menor">El paciente tiene menos de 18 años</button>' + EMERGENCIA + '</form>', 'pasar');
+    leerTeleconsulta();
   }
   var DOCTOR = function (m) { return m.nombre ? '<p class="ts-medico"><b>' + esc(m.nombre) + '</b><span>' + esc(m.especialidad || '') + (m.cedula ? '. Cédula ' + esc(m.cedula) : '') + '</span></p>' : ''; };
   // Under 18: everything before the call, with the guardian.
@@ -216,8 +215,21 @@
   async function completar(t, c, enviar) { // from the private link, after a reload or after hanging up
     var tras = c.rapida && ['aceptada', 'completada'].indexOf(c.estado) >= 0;
     if (tras) { if (vivo) { vivo.destruir(); vivo = null; } D.t = t; D.trasLlamada = { c: c, enviar: enviar || [] }; return pasoDespues(); }
-    await pedirConfig(); if (vivo) { vivo.destruir(); vivo = null; } D.trasLlamada = null; D.pideCorreo = c.pide_correo;
-    D.t = t; D.oferta = c.oferta; D.ahora = !c.programada; D.hora = c.programada; D.datos = { nombre: c.contacto }; M.seguir(); pasoDatos(c.por_confirmar);
+    if (c.rapida) return portal(t, ''); // the box is already ticked: straight to their visit
+    if (vivo) { vivo.destruir(); vivo = null; } D.trasLlamada = null; D.pideCorreo = c.pide_correo; D.porConfirmar = c.por_confirmar;
+    D.t = t; D.oferta = c.oferta; D.ahora = !c.programada; D.hora = c.programada; D.datos = { nombre: c.contacto, telefono: c.contacto_tel }; D.medico = c.medico; M.seguir(); pasoAceptar();
+  }
+  // A booked adult, any time before the call: name, phone and one box. The rest is asked after hanging up.
+  var GUARDADA = function () { return '<div class="ts-tarjeta ts-aviso"><h2>' + (D.porConfirmar === false && !D.ahora ? 'Tu cita está lista' : 'Recibimos tu solicitud') + '</h2>' + (D.ahora ? '<p>Ya casi entras con el médico.</p>' : '<p class="ts-grande">' + esc(cita(D.hora)) + '</p><p>' + (D.porConfirmar === false ? 'Tu cita ya está confirmada.' : '<b>La farmacia te contactará para confirmar tu cita.</b>') + (D.pideCorreo ? '</p>' : ' También te enviamos el enlace por correo.</p>')) + '</div>'; };
+  var CASILLA = function () { return '<div class="ts-doc"><label class="ts-check"><input type="checkbox" name="acepta" required><span>Tengo 18 años o más, acepto la consulta por video y acepto el <a href="/aviso-de-privacidad" target="_blank">Aviso de privacidad</a> y el uso de mis datos de salud para atenderme.</span></label><details data-teleconsulta><summary class="ts-liga">Leer el consentimiento de consulta por video</summary><pre>Cargando…</pre></details></div>'; };
+  function leerTeleconsulta() { pedirConfig().then(function (g) { var x = caja.querySelector('[data-teleconsulta] pre'), t = g.consentimientos.find(function (y) { return y.type === 'teleconsulta'; }); if (x && t) x.textContent = t.content; }).catch(function () {}); }
+  var yaEsHora = function () { return D.ahora || D.porConfirmar === false && Date.parse(D.hora) - Date.now() < 10 * 60000; };
+  function pasoAceptar() {
+    document.title = 'Tu cita | Farmacia Apolo';
+    pantalla(GUARDADA() + '<form class="ts-tarjeta" data-paso="aceptar" novalidate><h2>Confirma tus datos para entrar</h2>' + (D.medico ? DOCTOR(D.medico) : '') + CONTACTO() + (D.pideCorreo ? '<label class="ts-campo"><span>Correo</span><input name="email" type="email" autocomplete="email" required></label>' : '') + CASILLA() +
+      error + '<button class="ts-btn" data-ev="enviar_aceptar">' + (yaEsHora() ? 'Entrar a mi cita' : 'Listo') + '</button><button type="button" class="ts-texto" data-menorcita data-ev="pasar_menor">El paciente tiene menos de 18 años</button>' + (yaEsHora() ? '' : '<button type="button" class="ts-texto" data-despues data-ev="hacerlo_despues">Hacerlo después</button>') + '<p class="ts-nota">Lo demás te lo pedimos al terminar tu consulta.</p>' + EMERGENCIA + '</form>', 'aceptar');
+    leerTeleconsulta();
+    if (!M.rechazo()) api('datos_vistos', { t: D.t }).catch(function () {});
   }
   // After the call (queue only). Never Daily's own goodbye screen: telesalud.js sends them here.
   async function pasoDespues() {
@@ -231,7 +243,7 @@
     }
     var docs = D.config.consentimientos.filter(function (y) { return y.type !== 'transcripcion'; }), leer1 = function (y) { return '<details><summary class="ts-liga">Leer documento</summary><pre>' + esc(y.content) + '</pre></details>'; }, ya = ['privacidad', 'teleconsulta'];
     pantalla('<form class="ts-tarjeta" data-paso="despues" novalidate><h2>' + TRAS + '</h2>' + (volver ? '<p>¿Se cortó la llamada? Todavía puedes regresar con tu médico.</p>' + volver : '') +
-      '<label class="ts-campo"><span>Nombre completo del paciente</span><input name="nombre" required autocomplete="name" maxlength="120" value="' + esc(c.contacto || '') + '"></label><label class="ts-campo"><span>Correo</span><input name="email" type="email" autocomplete="email" required></label>' +
+      '<label class="ts-campo"><span>Nombre completo del paciente</span><input name="nombre" required autocomplete="name" maxlength="120" value="' + esc(c.contacto || '') + '"></label>' + (c.pide_correo ? '<label class="ts-campo"><span>Correo</span><input name="email" type="email" autocomplete="email" required></label>' : '') +
       '<div class="ts-dos">' + NACIO() + '</div><label class="ts-campo"><span>¿En qué colonia y ciudad estás?</span><input name="ubicacion" required maxlength="160" autocomplete="off"></label>' +
       x.enviar.map(function (p, i) { return '<fieldset class="ts-doc" data-envio="' + esc(p.id) + '"><legend><b>¿A dónde enviamos tus productos?</b></legend><p>' + esc(p.nombre) + (i ? '' : '. ' + T.ENTREGA_48 + '.') + '</p>' + T.camposDireccion(p, 'e' + i + '_', { nombre: c.contacto, telefono: c.contacto_tel }) + '</fieldset>'; }).join('') +
       '<h3>Documentos</h3>' + docs.filter(function (y) { return ya.indexOf(y.type) < 0; }).map(function (y) { return '<div class="ts-doc"><label class="ts-check"><input type="checkbox" name="c_' + esc(y.type) + '" required><span>' + esc(ETIQ[y.type] || y.title) + '</span></label>' + leer1(y) + '</div>'; }).join('') +
@@ -242,16 +254,17 @@
   var TRAS = 'Para enviarte tu receta y tus productos necesitamos unos datos';
   var NACIO = function () { return '<label class="ts-campo"><span>Fecha de nacimiento</span><input name="nacimiento" type="date" required autocomplete="bday" min="1905-01-01" max="' + new Date().toLocaleDateString('en-CA') + '"></label><label class="ts-campo"><span>Sexo</span><select name="sexo" required><option value="">Elige</option><option value="M">Mujer</option><option value="H">Hombre</option><option value="O">Otro</option></select></label>'; };
   var ETIQ = { privacidad: 'He leído y acepto el aviso de privacidad y el uso de mis datos de salud', general: 'Acepto la atención médica', teleconsulta: 'Acepto la consulta por video', firma_electronica: 'Acepto firmar y recibir documentos electrónicos', transcripcion: 'Opcional: acepto que se guarde en mi expediente un texto de la conversación. El audio no se guarda.' };
-  function pasoDatos(porConfirmar) {
+  // Under 18: everything before the call, with the guardian.
+  function pasoDatos() {
     var menores = (D.config.ofertas.find(function (o) { return o.slug === D.oferta; }) || {}).permite_menores, d = D.datos, extras = D.config.ofertas.filter(function (o) { return o.slug !== D.oferta; });
-    pantalla('<div class="ts-tarjeta ts-aviso"><h2>Recibimos tu solicitud</h2>' + (D.ahora ? '<p>Completa los datos del paciente para entrar con el médico.</p>' : '<p class="ts-grande">' + esc(cita(D.hora)) + '</p><p>' + (porConfirmar === false ? 'Tu cita ya está confirmada.' : '<b>La farmacia te contactará para confirmar tu cita.</b>') + (D.pideCorreo ? ' Ya quedó guardada.</p>' : ' Ya quedó guardada: también te enviamos el enlace por correo.</p>')) + '</div>' +
-      '<form class="ts-tarjeta" data-paso="datos" novalidate><h2>Datos del paciente</h2><p>Los necesitamos antes de tu videollamada. Toma un par de minutos.</p><label class="ts-campo"><span>Nombre completo del paciente</span><input name="nombre" required autocomplete="name" value="' + esc(d.nombre) + '"></label>' + (D.pideCorreo ? '<label class="ts-campo"><span>Correo</span><input name="email" type="email" autocomplete="email" required></label>' : '') +
+    pantalla(GUARDADA() +
+      '<form class="ts-tarjeta" data-paso="datos" novalidate><h2>Datos del paciente</h2><p>Si el paciente es menor de 18 años, los necesitamos antes de la videollamada, con su madre, padre o tutor presente.</p><label class="ts-campo"><span>Nombre completo del paciente</span><input name="nombre" required autocomplete="name" value="' + esc(d.nombre) + '"></label>' + (D.pideCorreo ? '<label class="ts-campo"><span>Correo</span><input name="email" type="email" autocomplete="email" required value="' + esc(d.email || '') + '"></label>' : '') +
       '<div class="ts-dos">' + NACIO() + '</div>' +
       '<label class="ts-campo"><span>¿En qué colonia y ciudad estás ahora?</span><input name="ubicacion" required maxlength="160" autocomplete="off"></label><label class="ts-campo"><span>¿Qué te gustaría contarle al médico? (opcional)</span><textarea name="motivo" rows="3" maxlength="500"></textarea></label>' +
       '<details class="ts-detalle"><summary data-ev="algo_mas">¿Te interesa algo más? (opcional)</summary><div class="ts-extras">' + extras.map(function (o) { return '<label class="ts-check"><input type="checkbox" name="mas_' + esc(o.slug) + '"><span>' + esc(o.nombre) + '</span></label>'; }).join('') + '</div></details>' +
       (menores ? '<fieldset class="ts-doc" data-tutor hidden disabled><legend><b>Madre, padre o tutor</b></legend><p class="ts-nota">El paciente es menor de edad. Necesitas estar presente toda la consulta y mostrar tu identificación. Si elegiste algo más, solo aplica para mayores de 18 años.</p><label class="ts-campo"><span>Tu nombre completo</span><input name="tutor_nombre" required></label><label class="ts-campo"><span>Parentesco</span><select name="tutor_parentesco" required><option value="">Elige</option><option>Madre</option><option>Padre</option><option>Tutor legal</option></select></label><label class="ts-campo"><span>Últimos 4 caracteres de tu INE o pasaporte</span><input name="tutor_id" required maxlength="4" autocomplete="off"></label><label class="ts-check"><input type="checkbox" name="tutor_presente" required><span>Estaré presente durante toda la consulta</span></label></fieldset>' : '') +
       '<h3>Documentos</h3>' + D.config.consentimientos.sort(function (a, b) { return Object.keys(ETIQ).indexOf(a.type) - Object.keys(ETIQ).indexOf(b.type); }).map(function (c) { return '<div class="ts-doc"><label class="ts-check"><input type="checkbox" name="c_' + esc(c.type) + '"' + (c.type === 'transcripcion' ? '' : ' required') + '><span>' + esc(ETIQ[c.type] || c.title) + '</span></label><details><summary class="ts-liga">Leer documento</summary><pre>' + esc(c.content) + '</pre></details></div>'; }).join('') +
-      '<label class="ts-campo"><span data-firma>Firma escribiendo tu nombre completo</span><input name="firma" required autocomplete="off"></label>' + error + '<button class="ts-btn" data-ev="enviar_datos">Guardar mis datos</button><button type="button" class="ts-texto" data-despues data-ev="hacerlo_despues">Hacerlo después</button><p class="ts-nota">Tu firma queda guardada con fecha y hora en tu expediente.</p>' + EMERGENCIA + '</form>', 'datos');
+      '<label class="ts-campo"><span data-firma>Firma escribiendo tu nombre completo</span><input name="firma" required autocomplete="off"></label>' + error + '<button class="ts-btn" data-ev="enviar_datos">Guardar mis datos</button><button type="button" class="ts-texto" data-mayorcita>El paciente tiene 18 años o más</button><button type="button" class="ts-texto" data-despues data-ev="hacerlo_despues">Hacerlo después</button><p class="ts-nota">Tu firma queda guardada con fecha y hora en tu expediente.</p>' + EMERGENCIA + '</form>', 'datos');
     if (!M.rechazo()) api('datos_vistos', { t: D.t }).catch(function () {});
   }
   var edad = function (s) { var p = s.split('-').map(Number), n = new Date(), a = n.getFullYear() - p[0]; if (n.getMonth() + 1 < p[1] || (n.getMonth() + 1 === p[1] && n.getDate() < p[2])) a--; return a; };
@@ -271,7 +284,7 @@
   }
   var ENVIO = {
     nombre: async function (d) { guardaNombre(d.nombre); if (document.activeElement) document.activeElement.blur(); },
-    contacto: async function (d) { await guardaContacto(d, false); pasoHorario(); },
+    contacto: async function (d) { D.menor = false; await guardaContacto(d, false); pasoHorario(); },
     sindoctor: async function (d) { await guardaContacto(d, true); M.logro('sindoctor'); dejarFila(); guardar('apolo_fila', { listo: true }); pasoGracias(); },
     pasar: async function (d) {
       if (!d.acepta) valida('acepta', 'Marca la casilla para entrar con el doctor');
@@ -289,12 +302,12 @@
         var a = {}; Object.keys(d).forEach(function (k) { if (k.indexOf('e' + i + '_') === 0) a[k.slice(('e' + i + '_').length)] = d[k]; });
         await api('direccion', { t: D.t, pedido: x.enviar[i].id, direccion: a });
       }
-      try { await api('iniciar', { t: D.t, nombre: d.nombre, email: d.email.trim(), nacimiento: d.nacimiento, sexo: d.sexo, ubicacion: d.ubicacion, firma: d.firma, consentimientos: c }); } catch (e) { if (e.codigo !== 'MENOR') throw e; x.c.menor = true; return void pasoDespues(); }
+      try { await api('iniciar', { t: D.t, nombre: d.nombre, email: d.email ? d.email.trim() : undefined, nacimiento: d.nacimiento, sexo: d.sexo, ubicacion: d.ubicacion, firma: d.firma, consentimientos: c }); } catch (e) { if (e.codigo !== 'MENOR') throw e; x.c.menor = true; return void pasoDespues(); }
       M.logro('datos'); D.trasLlamada = null; portal(D.t, x.enviar.length ? 'pedidos' : x.c.estado === 'aceptada' ? '' : 'recetas');
     },
     menor: async function (d) {
       if (!/^\S+@\S+\.\S+$/.test(d.email.trim())) valida('email', 'Revisa tu correo'); if (!d.oferta) valida('oferta', 'Elige el motivo de tu consulta');
-      await guardaContacto(d, true); D.ahora = true; D.hora = ''; await ENVIO.correo(d);
+      await guardaContacto(d, true); D.ahora = D.menor = true; D.hora = ''; await ENVIO.correo(d);
     },
     correo: async function (d) {
       D.oferta = d.oferta || ''; D.datos.email = d.email = d.email.trim();
@@ -309,8 +322,19 @@
         M.error('api:reservar:horario_ocupado'); D.intento = ''; D.hora = ''; D.inicio = null; pasoHorario('Ese horario se acaba de ocupar. Elige otro; tus datos siguen aquí.'); return;
       }
       M.logro('reserva'); D.t = r.t; D.intento = ''; guardar('apolo_tele', r.t); guardar('apolo_lead', null); guardar('apolo_fila', null);
+      D.porConfirmar = r.estado === 'agendada' ? r.por_confirmar !== false : undefined; D.pideCorreo = false; D.medico = null;
+      if (!D.menor) return pasoAceptar();
       try { await pedirConfig(); } catch (e) { return portal(r.t, ''); } // saved anyway: they can finish from their link
       pasoDatos();
+    },
+    aceptar: async function (d) {
+      d.nombre = d.nombre.trim().replace(/\s+/g, ' ');
+      if (d.nombre.length < 2) valida('nombre', 'Escribe tu nombre');
+      if (!/^(52)?1?\d{10}$/.test(d.telefono.replace(/\D/g, ''))) valida('telefono', 'Escribe los 10 dígitos de tu celular');
+      if (D.pideCorreo && !/^\S+@\S+\.\S+$/.test(d.email.trim())) valida('email', 'Revisa tu correo');
+      if (!d.acepta) valida('acepta', 'Marca la casilla para continuar');
+      await api('aceptar_cita', { t: D.t, nombre: d.nombre, telefono: d.telefono, email: D.pideCorreo ? d.email.trim() : undefined, acepta: true });
+      if (yaEsHora()) await api('ver_medico', { t: D.t }).catch(function () {}); portal(D.t, '');
     },
     datos: async function (d) {
       var c = {}; D.config.consentimientos.forEach(function (x) { c[x.type] = !!d['c_' + x.type]; });
@@ -346,7 +370,9 @@
       guardar('apolo_colgo', null); D.trasLlamada = null; return portal(D.t, '', true);
     }
     if (x('[data-menor]')) return pasoMenor();
-    if (x('[data-mayor]')) return pasoPasar();
+    if (x('[data-mayor]')) { D.menor = false; return pasoPasar(); }
+    if (x('[data-menorcita]')) { var g = caja.querySelector('form'); D.datos.nombre = g.nombre.value; if (g.email) D.datos.email = g.email.value; try { await pedirConfig(); } catch (z) { return fallo(z.message); } return pasoDatos(); }
+    if (x('[data-mayorcita]')) return pasoAceptar();
     if (x('[data-reintentar]')) return D.trasLlamada ? pasoDespues() : F.medico ? pasoPasar() : pasoHorario();
     if (x('[data-ahora]')) { D.ahora = true; D.hora = ''; D.intento = ''; return pasoCorreo(); }
     if ((b = x('[data-motivo]'))) { D.oferta = b.dataset.motivo; guardar('apolo_motivo', D.oferta); P.titulo(D.oferta); window.scrollTo({ top: 0, behavior: 'smooth' }); }

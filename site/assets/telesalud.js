@@ -136,7 +136,7 @@
     // ── Visit ───────────────────────────────────────────────
     var medico = function (m) { return m ? '<p class="ts-medico"><b>' + esc(m.nombre) + '</b><span>' + esc(m.especialidad || '') + (m.cedula ? '. Cédula ' + esc(m.cedula) : '') + '</span></p>' : ''; };
     // Saved with time and contact only. o.completar opens the patient data form (only /consulta has it).
-    var faltan = function (c) { return !c.datos_pendientes ? '' : '<p>Para tu videollamada faltan los datos del paciente y tus consentimientos.</p>' + (o.completar ? '<button class="ts-btn" data-a="completar">Completar mis datos</button>' : '<p>Complétalos desde el enlace que te enviamos por correo.</p>'); };
+    var faltan = function (c) { return !c.datos_pendientes || c.rapida ? '' : '<p>Para entrar solo confirma tu nombre y celular y marca una casilla.</p>' + (o.completar ? '<button class="ts-btn" data-a="completar">' + (c.por_confirmar ? 'Confirmar mis datos' : 'Entrar a mi cita') + '</button>' : '<p>Hazlo desde el enlace que te enviamos por correo.</p>'); };
     function visita(c) {
       if (c.estado === 'aceptada') return S.enLlamada ? llamada(c) : listo(c);
       if (c.estado === 'espera') return espera(c);
@@ -166,11 +166,11 @@
     function agendada(c) {
       if (c.por_confirmar) { // no doctor yet: a request, never a way into a call
         var paso = Date.parse(c.programada) < Date.now() + desfase;
-        pinta('solicitud:' + paso + c.datos_pendientes + c.programada, '<div class="ts-tarjeta"><h2>Recibimos tu solicitud</h2><p class="ts-grande">' + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) + '</p><p>' + (paso ? 'Este horario ya pasó. Si todavía no hablamos contigo, la farmacia te contactará para elegir otro.' : '<b>La farmacia te contactará para confirmar tu cita.</b> Todavía no necesitas conectarte. Cuando esté confirmada te enviaremos un correo con el enlace para entrar.') + '</p>' + (paso ? '' : faltan(c)) + '<button class="ts-texto" data-a="cancelar">Cancelar mi solicitud</button></div>');
+        pinta('solicitud:' + paso + c.datos_pendientes + c.rapida + c.programada, '<div class="ts-tarjeta"><h2>Recibimos tu solicitud</h2><p class="ts-grande">' + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) + '</p><p>' + (paso ? 'Este horario ya pasó. Si todavía no hablamos contigo, la farmacia te contactará para elegir otro.' : '<b>La farmacia te contactará para confirmar tu cita.</b> Todavía no necesitas conectarte. Cuando esté confirmada te enviaremos un correo con el enlace para entrar.') + '</p>' + (paso ? '' : faltan(c)) + '<button class="ts-texto" data-a="cancelar">Cancelar mi solicitud</button></div>');
         return;
       }
-      pinta('agendada:' + c.puede_entrar + c.datos_pendientes + c.programada, '<div class="ts-tarjeta"><h2>Tu cita está lista</h2><p class="ts-grande">' + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) + '</p>' + medico(c.medico) +
-        (c.datos_pendientes ? faltan(c) : c.puede_entrar ? '<button class="ts-btn" data-a="ahora">Avisar que ya estoy aquí</button>' : '<p>Podrás entrar 10 minutos antes desde el enlace que enviamos a tu correo.</p>') +
+      pinta('agendada:' + c.puede_entrar + c.datos_pendientes + c.rapida + c.programada, '<div class="ts-tarjeta"><h2>Tu cita está lista</h2><p class="ts-grande">' + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) + '</p>' + medico(c.medico) +
+        (c.datos_pendientes && !c.rapida ? faltan(c) : c.puede_entrar ? '<button class="ts-btn" data-a="ahora">Entrar a mi cita</button>' : '<p>Podrás entrar 10 minutos antes desde el enlace que enviamos a tu correo.</p>') +
         '<button class="ts-texto" data-a="cancelar">Cancelar mi cita</button></div>');
     }
     function espera(c) {
