@@ -463,6 +463,7 @@ export const avisarSeguimiento = async (padre: string, tipo: 'seguimiento' | 'mo
 };
 // Internal email so someone can call the patient. Reason included at the owner's request (2026-12-28).
 const avisarAdmins = async (n: J) => {
+  if (n.es_prueba && /\.invalid$/i.test(n.email || '')) return; // automated check on the live site: nobody is emailed
   const [s, { data: cli }, { data: ofs }] = await Promise.all([ajustes(), db.from('customers').select('full_name').eq('id', n.customer_id).single(), db.from('tele_offers').select('slug,nombre')]);
   const nom = (x: string) => (ofs || []).find((o) => o.slug === x)?.nombre || x;
   const bien = await correo(await todosAdmins(s), `${n.es_prueba ? '[Prueba] ' : ''}${n.programada ? 'Nueva cita de telesalud' : 'Paciente de telesalud quiere consulta ahora'}${n.por_confirmar ? ' por confirmar' : ''}`, { titulo: !n.programada ? 'Un paciente quiere ver a un médico ahora' : n.por_confirmar ? 'Hay que llamar para confirmar una cita' : 'Un paciente agendó una cita por video', parrafos: [
