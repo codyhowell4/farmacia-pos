@@ -365,6 +365,24 @@ begin
   insert into t_res (prueba, ok, detalle) select 'leads: cerrado al navegador', count(*) = 0, string_agg(n, ', ') from (
     select p.oid::regprocedure::text from pg_proc p where p.proname ~ '^tele_(lead|agendar_lead|sin_contacto)' and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))
     union all select r.relname from pg_class r where r.relname in ('tele_leads', 'tele_lead_seguimiento', 'tele_lead_historial') and (not r.relrowsecurity or has_table_privilege('anon', r.oid, 'select,insert,update,delete') or has_table_privilege('authenticated', r.oid, 'select,insert,update,delete'))) x(n);
+  -- emails around a visit
+  delete from appointments where doctor_id in (a, b) and appointment_date > now(); update tele_consults set estado = 'cancelada' where estado = 'agendada';
+  insert into customers (org_id, full_name, phone) values (o, 'Prueba Correos', '5500000131') returning id into v_l;
+  insert into tele_consults (org_id, token_hash, oferta, customer_id, email, telefono, ubicacion, estado, por_confirmar, programada, doctor_id, datos_pendientes, es_prueba)
+    select o, 'correo' || g, (select slug from tele_offers limit 1), v_l, 'p' || g || '@prueba.invalid', '5500000131', '', case when g = 5 then 'cancelada' else 'agendada' end, g in (2, 7), now() + case when g = 6 then interval '30 hours' else interval '23 hours 50 minutes' end, case when g not in (2, 7) then a end, true, g in (4, 7) from generate_series(1, 7) g;
+  insert into t_res (prueba, ok, detalle) select 'correos: recién agendada no recibe el de 24 h', count(*) = 0, count(*)::text from tele_reclama_24h() x join tele_consults c on c.id = x.consult_id where c.customer_id = v_l;
+  update tele_consults set hora_fijada_at = now() - interval '3 days', medico_fijado_at = now() - interval '3 days', medico_avisado = doctor_id where customer_id = v_l;
+  update tele_consults set medico_fijado_at = now() where token_hash = 'correo3';
+  insert into t_res (prueba, ok, detalle) select 'correos: 24 h solo con médico, sin pruebas ni canceladas', string_agg(c.token_hash || x.para, ',' order by x.para) = 'correo1medico,correo1paciente', string_agg(c.token_hash || x.para, ',') from tele_reclama_24h() x join tele_consults c on c.id = x.consult_id where c.customer_id = v_l;
+  insert into t_res (prueba, ok) select 'correos: 24 h una sola vez', count(*) = 0 from tele_reclama_24h() x join tele_consults c on c.id = x.consult_id where c.customer_id = v_l;
+  insert into t_res (prueba, ok, detalle) select 'correos: alerta sin médico, una', string_agg(c.token_hash, ',') = 'correo2', string_agg(c.token_hash, ',') from tele_reclama_sin_medico() x join tele_consults c on c.id = x.consult_id where c.customer_id = v_l;
+  insert into t_res (prueba, ok) select 'correos: alerta no se repite', count(*) = 0 from tele_reclama_sin_medico() x join tele_consults c on c.id = x.consult_id where c.customer_id = v_l;
+  update tele_consults set doctor_id = b where token_hash in ('correo1', 'correo4', 'correo5');
+  insert into t_res (prueba, ok, detalle) select 'correos: cambio de médico anotado', medico_fijado_at = now() and medico_avisado = a, medico_fijado_at::text from tele_consults where token_hash = 'correo1';
+  select count(*)::text || (select count(*) from tele_reclama_medico((select id from tele_consults where token_hash = 'correo1'))) || (select count(*) from tele_reclama_medico((select id from tele_consults where token_hash = 'correo4'))) || (select count(*) from tele_reclama_medico((select id from tele_consults where token_hash = 'correo5'))) into m from tele_reclama_medico((select id from tele_consults where token_hash = 'correo1'));
+  insert into t_res (prueba, ok, detalle) values ('correos: cambio de médico, una vez; no a prueba ni cancelada', m = '1000', m);
+  insert into t_res (prueba, ok) select 'correos: cerrados al navegador', relrowsecurity and not has_table_privilege('anon', oid, 'select,insert,update,delete') and not has_table_privilege('authenticated', oid, 'select,insert,update,delete')
+    and not exists (select 1 from pg_proc p where p.proname in ('tele_reclama_medico', 'tele_reclama_24h', 'tele_reclama_sin_medico', 'tele_reclama_recordatorio_5', 'tele_marca_cambios') and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))) from pg_class where oid = 'tele_correos'::regclass;
 end $$;
 select n, prueba, ok, detalle from t_res order by ok, n;
 rollback;

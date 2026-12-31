@@ -86,3 +86,10 @@ Oculta en la app del paciente con `PAID_VIDEO_ENABLED = false` (`public/customer
 
 ## Pruebas
 `tools/sql-tests/telesalud.sql` trae su propio `begin` / `rollback`; no se los quites: sin ellos deja usuarios, pedidos y ventas falsas en producción.
+
+- **Correos de una cita** (`citas.ts`, migración `20261231010000`). Nunca a pruebas, canceladas ni horas pasadas. Cada envío deja un renglón en `tele_correos` (sin la dirección) con el id del proveedor; Admin > Telesalud > Consultas lo muestra. «Enviado» = aceptado por el proveedor.
+  - Confirmación al reservar o mover; si aún no hay médico dice que lo estamos asignando.
+  - Médico asignado o cambiado: `avisarMedico` compara con `medico_avisado`; `cron_mantenimiento` recoge los cambios hechos por otro lado.
+  - 24 h antes a paciente y médico (`tele_reclama_24h`), solo si hora y médico ya estaban fijados entonces (`hora_fijada_at`, `medico_fijado_at`, puestos por trigger). Hasta 3 intentos si el proveedor lo rechaza.
+  - 1 h antes, salvo que la hora o el médico se fijaran en la última hora. 5 min antes, siempre.
+  - Alerta a administradores: menos de 24 h y sin médico, una por horario (`tele_reclama_sin_medico`); las reservadas con poco tiempo esperan 30 minutos.

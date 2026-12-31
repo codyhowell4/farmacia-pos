@@ -28,6 +28,7 @@ export const ok = <T = any>(r: { data: T; error: any }): NonNullable<T> => {
 };
 
 export const txt = (v: unknown, max = 200) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
+export const nombrePila = (s: string) => txt(s).split(' ')[0];
 export const uuid = (v: unknown) => {
   const s = String(v ?? '');
   exige(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s), 'Solicitud inválida');
@@ -216,34 +217,37 @@ export const pase = async (c: J, nombre: string, medico: boolean) => {
 
 // ── Email ────────────────────────────────────────────────────
 export const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-export interface Correo { titulo: string; parrafos: string[]; html?: string; boton?: [string, string]; pie?: string; baja?: string }
+export interface Correo { titulo: string; parrafos: string[]; html?: string; boton?: [string, string]; secundario?: [string, string]; pie?: string; baja?: string }
 export const plantilla = (c: Correo) => `<!doctype html><html lang="es"><body style="margin:0;background:#F5F7FB;font-family:Arial,Helvetica,sans-serif;color:#141B3A">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" style="max-width:560px;background:#FFFFFF;border:1px solid #E3E8F2;border-radius:16px;overflow:hidden" cellpadding="0" cellspacing="0">
 <tr><td style="background:#141B5E;padding:22px 28px;color:#FFFFFF;font-size:20px;font-weight:bold">Farmacia Apolo</td></tr>
 <tr><td style="padding:28px"><h1 style="margin:0 0 14px;font-size:22px;line-height:1.3;color:#141B5E">${esc(c.titulo)}</h1>
 ${c.parrafos.map((p) => `<p style="margin:0 0 14px;font-size:16px;line-height:1.6">${esc(p)}</p>`).join('')}${c.html || ''}
-${c.boton ? `<p style="margin:22px 0 8px"><a href="${esc(c.boton[1])}" style="display:inline-block;background:#1E2A8A;color:#FFFFFF;text-decoration:none;font-weight:bold;font-size:16px;padding:14px 24px;border-radius:12px">${esc(c.boton[0])}</a></p>` : ''}
+${c.boton ? `<p style="margin:22px 0 8px"><a href="${esc(c.boton[1])}" style="display:inline-block;background:#1E2A8A;color:#FFFFFF;text-decoration:none;font-weight:bold;font-size:16px;padding:14px 24px;border-radius:12px">${esc(c.boton[0])}</a></p>` : ''}${c.secundario ? `<p style="margin:14px 0 0;font-size:14px"><a href="${esc(c.secundario[1])}" style="color:#4A5578">${esc(c.secundario[0])}</a></p>` : ''}
 </td></tr><tr><td style="padding:18px 28px;background:#F5F7FB;font-size:13px;line-height:1.6;color:#4A5578">${esc(c.pie || 'Este enlace es personal: no lo compartas.')}${c.baja ? ` <a href="${esc(`${SITIO}#baja=${c.baja}`)}" style="color:#1E2A8A">No quiero más recordatorios</a>` : ''}<br>Farmacia Apolo · Cometa 4, San Antonio Zomeyucan, 53750 Naucalpan, Estado de México · <a href="https://apolofarmacia.com.mx/aviso-de-privacidad" style="color:#1E2A8A">Aviso de privacidad</a></td></tr></table></td></tr></table></body></html>`;
 
 // Never throws: a mail problem must not undo a visit or a payment.
-export const correo = async (para: string | string[], asunto: string, c: Correo, responderA?: string): Promise<boolean> => {
+export const correo = async (para: string | string[], asunto: string, c: Correo, responderA?: string): Promise<boolean> => (await enviarCorreo(para, asunto, c, responderA)).ok;
+// Same, with the provider's id of the message: it finds the email in their panel.
+export const enviarCorreo = async (para: string | string[], asunto: string, c: Correo, responderA?: string): Promise<{ ok: boolean; id: string | null }> => {
+  const no = { ok: false, id: null };
   const dest = (Array.isArray(para) ? para : [para]).filter(Boolean);
-  if (!dest.length || !env.RESEND_API_KEY) return false;
+  if (!dest.length || !env.RESEND_API_KEY) return no;
   // reserved test domains are never handed to the provider
-  if (dest.every((d) => /\.(invalid|test|example)$/i.test(d))) return true;
+  if (dest.every((d) => /\.(invalid|test|example)$/i.test(d))) return { ok: true, id: null };
   try {
     const r = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ from: env.EMAIL_FROM || 'Farmacia Apolo <citas@apolofarmacia.com.mx>', to: dest, subject: asunto, html: plantilla(c),
-        text: [c.titulo, ...c.parrafos, c.boton ? `${c.boton[0]}: ${c.boton[1]}` : '', c.baja ? `No quiero más recordatorios: ${SITIO}#baja=${c.baja}` : ''].filter(Boolean).join('\n\n'),
+        text: [c.titulo, ...c.parrafos, c.boton ? `${c.boton[0]}: ${c.boton[1]}` : '', c.secundario ? `${c.secundario[0]}: ${c.secundario[1]}` : '', c.baja ? `No quiero más recordatorios: ${SITIO}#baja=${c.baja}` : ''].filter(Boolean).join('\n\n'),
         ...(responderA ? { reply_to: responderA } : {}),
         ...(c.baja ? { headers: { 'List-Unsubscribe': `<${env.SUPABASE_URL}/functions/v1/telesalud?baja=${c.baja}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } } : {}) }),
     });
-    if (!r.ok) console.error('[telesalud] resend', r.status, (await r.text()).slice(0, 200));
-    return r.ok;
-  } catch (e) { console.error('[telesalud] resend', (e as Error).message); return false; }
+    if (!r.ok) { console.error('[telesalud] resend', r.status, (await r.text()).slice(0, 200)); return no; }
+    return { ok: true, id: (await r.json().catch(() => null))?.id || null };
+  } catch (e) { console.error('[telesalud] resend', (e as Error).message); return no; }
 };
 export const correosAdmin = async (s: J): Promise<string[]> => {
   if (s.soporte_email) return [s.soporte_email];

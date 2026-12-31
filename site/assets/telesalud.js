@@ -136,7 +136,7 @@
     // ── Visit ───────────────────────────────────────────────
     var medico = function (m) { return m ? '<p class="ts-medico"><b>' + esc(m.nombre) + '</b><span>' + esc(m.especialidad || '') + (m.cedula ? '. Cédula ' + esc(m.cedula) : '') + '</span></p>' : ''; };
     // Saved with time and contact only. o.completar opens the patient data form (only /consulta has it).
-    var faltan = function (c) { return !c.datos_pendientes || c.rapida ? '' : '<p>Para entrar solo confirma tu nombre y celular y marca una casilla.</p>' + (o.completar ? '<button class="ts-btn" data-a="completar">' + (c.por_confirmar ? 'Confirmar mis datos' : 'Entrar a mi cita') + '</button>' : '<p>Hazlo desde el enlace que te enviamos por correo.</p>'); };
+    var faltan = function (c) { return !c.datos_pendientes || c.rapida ? '' : '<p>Para entrar solo confirma tu nombre y celular y marca una casilla.</p>' + (o.completar ? '<button class="ts-btn" data-a="completar">' + (c.por_confirmar || falta(c) ? 'Confirmar mis datos' : 'Entrar a mi cita') + '</button>' : '<p>Hazlo desde el enlace que te enviamos por correo.</p>'); };
     function visita(c) {
       if (c.estado === 'aceptada') return S.enLlamada ? llamada(c) : listo(c);
       if (c.estado === 'espera') return espera(c);
@@ -163,14 +163,16 @@
       caja.innerHTML = '<div class="ts-dias">' + Object.keys(S.dias).map(function (d) { return '<button type="button" aria-pressed="' + (d === k) + '" data-a="dia" data-v="' + d + '">' + esc(dia(S.dias[d][0], { weekday: 'short', day: 'numeric', month: 'short' })) + '</button>'; }).join('') + '</div><div class="ts-horas">' +
         S.dias[k].map(function (h) { return '<button type="button" data-a="hora" data-v="' + h + '">' + esc(hora(h)) + '</button>'; }).join('') + '</div><p class="ts-nota">Hora de la Ciudad de México.</p>';
     }
+    function falta(c) { return Date.parse(c.programada) - Date.now() - desfase >= 600000; } // more than 10 minutes to go
+    function desdeQue(c) { return 'las ' + esc(hora(new Date(Date.parse(c.programada) - 600000).toISOString())) + ' (10 minutos antes)'; }
     function agendada(c) {
       if (c.por_confirmar) { // no doctor yet: a request, never a way into a call
         var paso = Date.parse(c.programada) < Date.now() + desfase;
-        pinta('solicitud:' + paso + c.datos_pendientes + c.rapida + c.programada, '<div class="ts-tarjeta"><h2>Recibimos tu solicitud</h2><p class="ts-grande">' + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) + '</p><p>' + (paso ? 'Este horario ya pasó. Si todavía no hablamos contigo, la farmacia te contactará para elegir otro.' : '<b>La farmacia te contactará para confirmar tu cita.</b> Todavía no necesitas conectarte. Cuando esté confirmada te enviaremos un correo con el enlace para entrar.') + '</p>' + (paso ? '' : faltan(c)) + '<button class="ts-texto" data-a="cancelar">Cancelar mi solicitud</button></div>');
+        pinta('solicitud:' + paso + c.datos_pendientes + c.rapida + c.programada, '<div class="ts-tarjeta"><h2>' + (paso ? 'Tu horario ya pasó' : 'Ya guardamos tu horario') + '</h2><p class="ts-grande">' + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) + '</p><p>' + (paso ? 'No alcanzamos a asignarte un médico. La farmacia te contactará para elegir otro horario.' : '<b>Estamos asignando a tu médico.</b> Te mandaremos su nombre por correo. Podrás entrar desde ' + desdeQue(c) + ', con este mismo enlace.') + '</p>' + (paso ? '' : faltan(c)) + '<button class="ts-texto" data-a="cancelar">Cancelar mi cita</button></div>');
         return;
       }
-      pinta('agendada:' + c.puede_entrar + c.datos_pendientes + c.rapida + c.programada, '<div class="ts-tarjeta"><h2>Tu cita está lista</h2><p class="ts-grande">' + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) + '</p>' + medico(c.medico) +
-        (c.datos_pendientes && !c.rapida ? faltan(c) : c.puede_entrar ? '<button class="ts-btn" data-a="ahora">Entrar a mi cita</button>' : '<p>Podrás entrar 10 minutos antes desde el enlace que enviamos a tu correo.</p>') +
+      pinta('agendada:' + c.puede_entrar + falta(c) + c.datos_pendientes + c.rapida + c.programada, '<div class="ts-tarjeta"><h2>Tu cita está lista</h2><p class="ts-grande">' + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) + '</p>' + medico(c.medico) +
+        (c.datos_pendientes && !c.rapida ? (falta(c) ? '<p>Podrás entrar desde ' + desdeQue(c) + ', con este mismo enlace.</p>' : '') + faltan(c) : c.puede_entrar ? '<button class="ts-btn" data-a="ahora">Entrar a mi cita</button>' : '<p>Podrás entrar desde ' + desdeQue(c) + ', con este mismo enlace.</p>') +
         '<button class="ts-texto" data-a="cancelar">Cancelar mi cita</button></div>');
     }
     function espera(c) {
@@ -306,7 +308,7 @@
       var tabs = [['citas', 'Citas'], ['recetas', 'Recetas'], ['pedidos', 'Pedidos'], ['plan', 'Mi paquete'], ['videos', 'Videos'], ['mensajes', 'Mensajes' + (nuevos ? ' (' + nuevos + ')' : '')]];
       var h = '<nav class="ts-tabs" aria-label="Mi atención">' + tabs.map(function (t) { return '<button type="button" data-a="ver" data-v="' + t[0] + '"' + (t[0] === S.vista ? ' aria-current="page"' : '') + '>' + t[1] + '</button>'; }).join('') + '</nav>';
       var c = S.e && S.e.consulta;
-      if (esVisita(c)) h += '<div class="ts-tarjeta ts-aviso"><p><b>' + (c.estado === 'agendada' ? (c.por_confirmar ? 'Solicitaste una cita para el ' : 'Tienes una cita el ') + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) : 'Tienes una consulta abierta') + '</b></p><button class="ts-btn" data-a="consulta">Abrir mi consulta</button></div>';
+      if (esVisita(c)) h += '<div class="ts-tarjeta ts-aviso"><p><b>' + (c.estado === 'agendada' ? (c.por_confirmar ? 'Guardamos tu cita para el ' : 'Tienes una cita el ') + esc(dia(c.programada)) + ', ' + esc(hora(c.programada)) : 'Tienes una consulta abierta') + '</b></p><button class="ts-btn" data-a="consulta">Abrir mi consulta</button></div>';
       h += '<div class="ts-panel">' + ({ citas: citas, recetas: recetas, pedidos: function () { return lista(peds, 'Aquí verás tus compras y su entrega.'); }, plan: function () { return miPlan(plan); }, videos: videos, mensajes: mensajes }[S.vista] || recetas)() + '</div>';
       if (!o.enApp && p.verificado && o.appUrl) h += '<p class="ts-nota">¿Quieres ver todo desde la app de Apolo? <a href="' + esc(o.appUrl) + '#vincular=' + encodeURIComponent(o.token) + '">Guardar en mi cuenta</a></p>';
       if (p.soporte_email) h += '<p class="ts-nota">¿Necesitas ayuda? Escribe a <a href="mailto:' + esc(p.soporte_email) + '">' + esc(p.soporte_email) + '</a>.</p>';

@@ -1,6 +1,7 @@
 // Leads: people to call and book. Contact data and reason only, nothing clinical.
 import { correoValido, db, exige, Falla, hacerToken, J, limite, ok, sha256, telValido, txt, uuid, Usuario } from './lib.ts';
-import { avisarAdmins, avisarCita } from './paciente.ts';
+import { avisarCita } from './citas.ts';
+import { avisarAdmins } from './paciente.ts';
 
 const MAXIMO = 10; // the limit itself is in tele_lead_accion
 const ERRORES: J = {

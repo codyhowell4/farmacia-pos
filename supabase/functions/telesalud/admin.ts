@@ -2,7 +2,8 @@
 import { ajustes, b64u, conRol, correo, correoValido, db, enlacePaciente, exige, Falla, fechaLarga, hacerToken, hoyMx, J, listaCorreos, lunesDe, ok, secretos, sha256, SITIO, sumaDias, txt, uuid } from './lib.ts';
 import { estadoLead, leadsAdmin } from './leads.ts';
 import { adminMensajes } from './mensajes.ts';
-import { avisarCita, cancelar, fijarHora, horarios, filaViva } from './paciente.ts';
+import { avisarCita, avisarMedico } from './citas.ts';
+import { cancelar, fijarHora, horarios, filaViva } from './paciente.ts';
 import { ZONAS, zonaDe } from './zonas.ts';
 import { articulosPaquete, cancelarSuscripcion, mesDe, problemaPaquete, reembolsar, sinReembolso } from './pedidos.ts';
 
@@ -93,6 +94,10 @@ const pagos = async (b: J) => {
   return { semana, fin: sumaDias(semana, 6), cerrada: semana < lunesDe(hoyMx()), filas };
 };
 
+// The last email of each kind about the time and the doctor the visit has now.
+const correosDe = (c: J) => { const m = new Map<string, J>(); if (!c.programada) return [];
+  for (const x of [...(c.tele_correos || [])].sort((a, b) => a.updated_at < b.updated_at ? -1 : 1)) if (Date.parse(x.cita) === Date.parse(c.programada) && x.para !== 'admin' && x.estado !== 'omitido' && (x.tipo !== 'medico' || x.doctor_id === c.doctor_id)) m.set(x.tipo + x.para, { tipo: x.tipo, para: x.para, estado: x.estado, at: x.updated_at });
+  return [...m.values()]; };
 export const admin = async (accion: string, req: Request, b: J): Promise<J | null> => {
   if (accion.startsWith('pe_')) return await empaque(accion, req, b);
   if (!accion.startsWith('ad_')) return null;
@@ -101,12 +106,12 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
   switch (accion) {
     case 'ad_consultas': {
       const [cs, ls, ms, fa] = await Promise.all([
-        db.from('tele_consults').select('id,estado,oferta,created_at,en_cola_desde,programada,aceptada_at,terminada_at,customer_id,doctor_id,telefono,email,por_confirmar,datos_pendientes,datos_despues,menor_at,correo_paciente,correo_admin,gestion,gestion_at,toco_ahora_at,es_prueba,adicionales,lead_id,seguimiento_de,customers(full_name),profiles!tele_consults_doctor_id_fkey(full_name)').order('created_at', { ascending: false }).limit(500),
+        db.from('tele_consults').select('id,estado,oferta,created_at,en_cola_desde,programada,aceptada_at,terminada_at,customer_id,doctor_id,telefono,email,por_confirmar,datos_pendientes,datos_despues,menor_at,correo_paciente,correo_admin,gestion,gestion_at,toco_ahora_at,es_prueba,adicionales,lead_id,seguimiento_de,hora_fijada_at,medico_fijado_at,tele_correos(tipo,para,estado,cita,doctor_id,updated_at),customers(full_name),profiles!tele_consults_doctor_id_fkey(full_name)').order('created_at', { ascending: false }).limit(500),
         db.from('tele_leads').select('*').is('importado_at', null).order('created_at', { ascending: false }).limit(500), db.from('tele_messages').select('id', { count: 'exact', head: true }).eq('hilo', 'soporte').eq('de', 'paciente').is('leido_at', null),
         db.from('tele_invoices').select('*, tele_orders(folio,total)').order('created_at', { ascending: false }).limit(100)]);
       const l = ok(cs) as J[]; // a booking made from this contact, or later by the same person
       const pidio = (x: J) => l.some((c) => c.lead_id === x.id || ((c.telefono === x.telefono || (x.email && c.email === x.email)) && c.created_at >= x.created_at));
-      return { consultas: l.map((c) => ({ ...c, paciente: c.customers?.full_name, medico: c.profiles?.full_name, customers: undefined, profiles: undefined })), contactos: (ok(ls) as J[]).map((x) => ({ ...x, inicio_consulta: pidio(x) })), facturas: ok(fa), mensajes_nuevos: ms.count || 0 }; }
+      return { consultas: l.map((c) => ({ ...c, paciente: c.customers?.full_name, medico: c.profiles?.full_name, customers: undefined, profiles: undefined, tele_correos: undefined, correos: correosDe(c) })), contactos: (ok(ls) as J[]).map((x) => ({ ...x, inicio_consulta: pidio(x) })), facturas: ok(fa), mensajes_nuevos: ms.count || 0 }; }
     // Private link to complete the data, for staff to send by phone when the patient left without giving an email. Opens only that visit.
     case 'ad_enlace': { const c = ok(await db.from('tele_consults').select('id,datos_pendientes').eq('id', uuid(b.consulta)).eq('org_id', u.org_id).single()) as J; exige(c.datos_pendientes, 'Ese paciente ya completó sus datos.', 409); return { url: `${SITIO}#t=${await hacerToken('n', c.id)}&v=datos` }; }
     case 'ad_fila': return { ahora: new Date().toISOString(), fila: await filaViva(u.org_id) };
@@ -157,11 +162,11 @@ export const admin = async (accion: string, req: Request, b: J): Promise<J | nul
       for (const c of pend || []) { // requests without a doctor become confirmed visits
         const { error } = await db.rpc('tele_confirmar_cita', { p_consult: c.id, p_doctor: doc });
         if (error) throw new Falla(/MEDICO_NO_APROBADO/.test(error.message) ? 'Primero aprueba a este médico en la pestaña Médicos.' : /MEDICO_OCUPADO/.test(error.message) ? 'Ese médico ya tiene una cita a esa hora. Mueve la cita o elige otro.' : 'No pudimos confirmar la cita. Actualiza la lista.', 409);
-        await avisarCita(c.id, 'confirmada');
+        await avisarMedico(c.id);
       }
       ok(await db.from('patient_assignments').upsert({ customer_id: cli, doctor_id: doc, assigned_by: u.id }).select('customer_id'));
-      const { data: ag } = await db.from('tele_consults').select('id,appointment_id').eq('customer_id', cli).eq('estado', 'agendada').eq('por_confirmar', false); // move booked visits too
-      for (const c of ag || []) { ok(await db.from('appointments').update({ doctor_id: doc }).eq('id', c.appointment_id).select('id')); await db.from('tele_consults').update({ doctor_id: doc }).eq('id', c.id); }
+      const { data: ag } = await db.from('tele_consults').select('id,appointment_id').eq('customer_id', cli).eq('estado', 'agendada').eq('por_confirmar', false).neq('doctor_id', doc); // move booked visits too
+      for (const c of ag || []) { ok(await db.from('appointments').update({ doctor_id: doc }).eq('id', c.appointment_id).select('id')); ok(await db.from('tele_consults').update({ doctor_id: doc }).eq('id', c.id).select('id')); await avisarMedico(c.id); }
       return { ok: true }; }
     case 'ad_paquetes': return await paquetes();
     case 'ad_paquete': return await paqueteGuardar(u.id, b);
